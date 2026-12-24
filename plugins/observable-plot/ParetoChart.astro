@@ -1,0 +1,103 @@
+---
+/**
+ * ParetoChart.astro — example Observable Plot plugin for lab-journal.
+ *
+ * Renders a Quality vs. Cost (PPI USD) or Quality vs. Latency scatter plot
+ * inside DomainPanelSlot using Studio Light CSS custom properties.
+ *
+ * Consumer repos install `@observablehq/plot` and hydrate this island with
+ * `client:visible` so initial page loads stay fast.
+ */
+import DomainPanelSlot from '../../src/components/DomainPanelSlot.astro';
+
+export interface ParetoPoint {
+  model: string;
+  harness?: string;
+  quality: number;
+  cost_usd: number | null;
+  latency_ms?: number | null;
+  source: 'local' | 'external_prior';
+}
+
+export interface Props {
+  title?: string;
+  experimentId?: string;
+  points: ParetoPoint[];
+  xMetric?: 'cost_usd' | 'latency_ms';
+  yLabel?: string;
+}
+
+const {
+  title = 'Quality vs. Cost (Pareto frontier)',
+  experimentId,
+  points,
+  xMetric = 'cost_usd',
+  yLabel = 'Quality score',
+} = Astro.props;
+
+const payload = JSON.stringify({ points, xMetric, yLabel });
+---
+
+<DomainPanelSlot
+  title={title}
+  pluginId="observable-plot-pareto"
+  experimentId={experimentId}
+  subtitle="Solid dots: measured local runs. Hollow dots: external cold-start priors."
+>
+  <div class="lj-pareto-host" data-pareto-payload={payload}></div>
+</DomainPanelSlot>
+
+<script>
+  import * as Plot from '@observablehq/plot';
+
+  document.querySelectorAll<HTMLElement>('.lj-pareto-host').forEach((host) => {
+    const raw = host.dataset.paretoPayload;
+    if (!raw) return;
+    const { points, xMetric, yLabel } = JSON.parse(raw);
+    const valid = points.filter((p: Record<string, unknown>) => typeof p[xMetric] === 'number');
+    if (valid.length === 0) {
+      host.textContent = 'No comparable points with measured ' + xMetric + '.';
+      return;
+    }
+
+    const styles = getComputedStyle(document.documentElement);
+    const accent = styles.getPropertyValue('--accent').trim() || '#D97757';
+    const ink = styles.getPropertyValue('--ink-primary').trim() || '#191918';
+
+    const chart = Plot.plot({
+      height: 300,
+      marginLeft: 48,
+      grid: true,
+      style: { background: 'transparent', color: ink, fontSize: '12px' },
+      x: { label: xMetric === 'cost_usd' ? 'PPI cost (USD)' : 'Latency (ms)' },
+      y: { label: yLabel },
+      marks: [
+        Plot.dot(valid, {
+          x: xMetric,
+          y: 'quality',
+          r: 5,
+          fill: (d: { source: string }) => (d.source === 'local' ? accent : 'none'),
+          stroke: accent,
+          strokeWidth: 1.5,
+          tip: true,
+          title: (d: { model: string; quality: number; cost_usd?: number; latency_ms?: number }) => {
+            const metricLine =
+              xMetric === 'cost_usd'
+                ? `cost: ${d.cost_usd ?? 'n/a'}`
+                : `latency: ${d.latency_ms ?? 'n/a'} ms`;
+            return `${d.model}\nquality: ${d.quality}\n${metricLine}`;
+          },
+        }),
+        Plot.text(valid, {
+          x: xMetric,
+          y: 'quality',
+          text: 'model',
+          dy: -10,
+          fill: ink,
+          fontSize: 10,
+        }),
+      ],
+    });
+    host.append(chart);
+  });
+</script>

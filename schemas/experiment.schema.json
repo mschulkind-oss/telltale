@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mschulkind/lab-journal/schemas/experiment.schema.json",
+  "title": "Lab Journal Per-Item Experiment Manifest",
+  "description": "Per-item JSON manifest stored under docs/experiments/<slug>.json so parallel agent lanes never collide on a shared registry file. Mirrors tools/experiment_manifest.py.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "stream",
+    "started_at",
+    "ended_at",
+    "status",
+    "summary"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable kebab-case experiment slug matching the filename <id>.json."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable experiment title."
+    },
+    "stream": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "description": "Lowercase kebab-case stream identifier. Repos may enforce a closed allowlist via --streams or --streams-config."
+    },
+    "started_at": {
+      "type": "string",
+      "minLength": 1,
+      "description": "ISO 8601 timestamp when the experiment began."
+    },
+    "ended_at": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "ISO 8601 timestamp when the experiment finished; null allowed only when status is in_progress or pending."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["done", "in_progress", "pending", "skipped"]
+    },
+    "scope": {
+      "type": ["string", "null"],
+      "enum": ["study", "integrated", null]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Concise plain-prose summary shown on cards, /latest, and /timeline."
+    },
+    "commits": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": []
+    },
+    "reports": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["label", "path"],
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Relative HTML report path inside the reports dir, absolute site route (/docs/...), or http(s) URL."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["done", "in_progress", "pending", "skipped"]
+          }
+        },
+        "additionalProperties": true
+      },
+      "default": []
+    },
+    "target": {
+      "type": ["string", "null"]
+    },
+    "details": {
+      "type": ["string", "null"]
+    },
+    "prose_doc": {
+      "type": ["string", "null"],
+      "description": "Optional companion Markdown/prose report path relative to the repo root."
+    },
+    "cost_note": {
+      "type": ["string", "null"]
+    },
+    "cost_usd": {
+      "type": ["number", "null"]
+    },
+    "source_repo": {
+      "type": ["string", "null"],
+      "description": "Optional origin repository slug for cross-repo hubs such as seatbench."
+    },
+    "seat": {
+      "type": ["string", "null"],
+      "description": "Optional agent seat identifier (e.g. build, judge, design, interlocutor, visual-judge, listener)."
+    },
+    "disposition": {
+      "type": ["string", "null"],
+      "enum": ["good", "active", "superseded", "rejected", "archived", null]
+    },
+    "tags": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "provenance": {
+      "type": ["object", "null"],
+      "description": "Optional structured provenance record (tool name, version, run ID, parent manifests, or dataset snapshot).",
+      "additionalProperties": true
+    },
+    "rounds_path": {
+      "type": ["string", "null"],
+      "description": "Optional path to a convergence rounds.json file."
+    },
+    "allow_legacy_no_prose": {
+      "type": "boolean"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": { "enum": ["done", "skipped"] }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "ended_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": true
+}

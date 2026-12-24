@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run TypeScript helper and plugin tests
+        run: |
+          shopt -s nullglob globstar
+          files=(src/lib/*.test.ts plugins/**/*.test.ts)
+          node --test "${files[@]}"
+      - name: Run manifest validator tests
+        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
+      - name: Validate JSON schema syntax
+        run: python3 -c "import json; json.load(open('schemas/experiment.schema.json', encoding='utf-8'))"

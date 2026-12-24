@@ -1,0 +1,74 @@
+---
+/**
+ * DomainPanelSlot — minimal Astro plugin slot contract for lab-journal.
+ *
+ * Host pages (/experiments/<slug>, /catalog, /seats/<seat>) mount domain-specific
+ * viewer islands inside this slot without modifying StudioLightLayout or core CSS.
+ * Examples: 3D image pairs/lightbox (blender), shared-timeline A/B audio player
+ * (potato-music-lab), Observable Plot Pareto scatter & session traces (seatbench).
+ */
+export interface Props {
+  title: string;
+  pluginId: string;
+  experimentId?: string;
+  subtitle?: string;
+}
+
+const { title, pluginId, experimentId, subtitle } = Astro.props;
+---
+
+<section
+  class="lj-domain-panel"
+  data-plugin-id={pluginId}
+  data-experiment-id={experimentId}
+>
+  <header class="lj-domain-panel-header">
+    <div>
+      <h2 class="lj-domain-panel-title">{title}</h2>
+      {subtitle && <p class="lj-domain-panel-subtitle">{subtitle}</p>}
+    </div>
+    <div class="lj-domain-panel-actions">
+      <slot name="actions" />
+    </div>
+  </header>
+  <div class="lj-domain-panel-body">
+    <slot />
+  </div>
+</section>
+
+<style>
+  .lj-domain-panel {
+    background: var(--bg-surface, #ffffff);
+    border: 1px solid var(--border-default, var(--hairline, #dbd6ca));
+    border-radius: 10px;
+    padding: 1rem 1.25rem;
+    margin-block: 1rem;
+  }
+
+  .lj-domain-panel-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .lj-domain-panel-title {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.35;
+    color: var(--ink-primary, #191918);
+  }
+
+  .lj-domain-panel-subtitle {
+    margin: 0.25rem 0 0;
+    font-size: 0.85rem;
+    color: var(--ink-muted, #5c5952);
+  }
+
+  .lj-domain-panel-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+</style>

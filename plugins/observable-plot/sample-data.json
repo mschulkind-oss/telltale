@@ -1,0 +1,25 @@
+[
+  {
+    "model": "claude-sonnet-5-5",
+    "harness": "claude",
+    "quality": 0.84,
+    "cost_usd": 0.142,
+    "latency_ms": 4200,
+    "source": "local"
+  },
+  {
+    "model": "deepseek-v4.1-flash",
+    "harness": "pi",
+    "quality": 0.78,
+    "cost_usd": 0.018,
+    "latency_ms": 3800,
+    "source": "local"
+  },
+  {
+    "model": "candidate-new-model",
+    "quality": 0.81,
+    "cost_usd": null,
+    "latency_ms": 2900,
+    "source": "external_prior"
+  }
+]
