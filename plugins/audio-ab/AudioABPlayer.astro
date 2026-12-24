@@ -1,0 +1,411 @@
+---
+import type { AudioClip } from './audioTransport';
+
+export interface Props {
+  title: string;
+  clips: AudioClip[];
+  description?: string;
+  gainSummary?: string;
+  version?: string;
+}
+
+const { title, clips, description, gainSummary, version } = Astro.props;
+const playerId = `audio-ab-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+const gainLabels: Record<AudioClip['gainMode'], string> = {
+  'matched-body': 'Matched body',
+  'raw-dynamics': 'Raw dynamics',
+  custom: 'Custom gain',
+};
+---
+
+<section
+  class="lj-audio-ab"
+  data-audio-ab
+  data-audio-playing="false"
+  data-version={version ?? ''}
+  aria-labelledby={`${playerId}-heading`}
+>
+  <header class="lj-audio-head">
+    <h3 id={`${playerId}-heading`} class="font-display">{title}</h3>
+    {description && <p class="lj-audio-desc">{description}</p>}
+    {gainSummary && <p class="lj-audio-gain-note">{gainSummary}</p>}
+  </header>
+
+  <aside class="lj-audio-update" data-update-notice hidden>
+    <span>New experiment version available. Playback stays unchanged.</span>
+    <button type="button" class="lj-audio-btn" data-explicit-refresh>
+      Refresh (stops playback)
+    </button>
+  </aside>
+
+  <div class="lj-audio-transport" role="group" aria-label="Shared audio transport">
+    <button type="button" class="lj-audio-btn lj-audio-play" data-ab-play aria-pressed="false">
+      Play
+    </button>
+    <input
+      type="range"
+      class="lj-audio-scrub"
+      data-ab-scrub
+      min="0"
+      max="0"
+      step="0.01"
+      value="0"
+      aria-label="Playhead position"
+    />
+    <span class="lj-audio-time tabular mono" data-ab-time>0:00 / 0:00</span>
+    <button type="button" class="lj-audio-btn" data-ab-loop aria-pressed="false">
+      Loop
+    </button>
+  </div>
+
+  <div class="lj-audio-clips" role="group" aria-label="Switch audio clip at current playhead">
+    {clips.map((clip, index) => (
+      <button
+        type="button"
+        class="lj-audio-clip"
+        data-ab-clip={clip.id}
+        data-ab-src={clip.src}
+        data-ab-index={String(index + 1)}
+        aria-pressed={index === 0 ? 'true' : 'false'}
+      >
+        <span class="lj-audio-clip-top">
+          <span class="lj-audio-key mono">{index + 1}</span>
+          <span class="lj-audio-clip-label">{clip.label}</span>
+          <span class={`pill ${clip.gainMode === 'matched-body' ? 'pill--live' : 'pill--pending'}`}>
+            {gainLabels[clip.gainMode]}
+          </span>
+          {typeof clip.peakDbfs === 'number' && (
+            <span class="lj-audio-meta mono tabular">{clip.peakDbfs.toFixed(1)} dBFS</span>
+          )}
+        </span>
+        {(clip.gainNote || clip.notes) && (
+          <span class="lj-audio-clip-note">{[clip.gainNote, clip.notes].filter(Boolean).join(' · ')}</span>
+        )}
+      </button>
+    ))}
+  </div>
+
+  <audio data-ab-audio preload="metadata" src={clips[0]?.src}></audio>
+
+  <p class="lj-audio-hints">
+    Shortcuts: <kbd>Space</kbd> play/pause · <kbd>1</kbd>–<kbd>{Math.min(clips.length, 9)}</kbd> switch clip ·
+    <kbd>←</kbd>/<kbd>→</kbd> seek ±5s · <kbd>L</kbd> loop
+  </p>
+</section>
+
+<script>
+  import {
+    createTransportState,
+    handleTransportKey,
+    seekTo,
+    shouldDeferLiveSync,
+    switchClip,
+    toggleLoop,
+    togglePlay,
+    type AudioClip,
+    type TransportState,
+  } from './audioTransport';
+
+  const formatTime = (sec: number): string => {
+    if (!Number.isFinite(sec) || sec < 0) return '0:00';
+    const whole = Math.floor(sec);
+    const m = Math.floor(whole / 60);
+    const s = whole % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-audio-ab]')) {
+    const audio = root.querySelector<HTMLAudioElement>('[data-ab-audio]');
+    const playBtn = root.querySelector<HTMLButtonElement>('[data-ab-play]');
+    const loopBtn = root.querySelector<HTMLButtonElement>('[data-ab-loop]');
+    const scrub = root.querySelector<HTMLInputElement>('[data-ab-scrub]');
+    const timeEl = root.querySelector<HTMLElement>('[data-ab-time]');
+    const clipButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-ab-clip]')];
+    const refreshBtn = root.querySelector<HTMLButtonElement>('[data-explicit-refresh]');
+
+    if (!audio || !playBtn || !loopBtn || !scrub || !timeEl || clipButtons.length === 0) continue;
+
+    const clips: AudioClip[] = clipButtons.map((btn) => ({
+      id: btn.dataset.abClip ?? '',
+      label: btn.querySelector('.lj-audio-clip-label')?.textContent?.trim() ?? '',
+      src: btn.dataset.abSrc ?? '',
+      gainMode: btn.querySelector('.pill--live') ? 'matched-body' : 'raw-dynamics',
+    }));
+
+    let state: TransportState = createTransportState(clips, audio.duration || 0);
+
+    const render = (): void => {
+      root.dataset.audioPlaying = String(shouldDeferLiveSync(state));
+      playBtn.textContent = state.playing ? 'Pause' : 'Play';
+      playBtn.setAttribute('aria-pressed', String(state.playing));
+      loopBtn.setAttribute('aria-pressed', String(state.loop));
+      audio.loop = state.loop;
+      scrub.max = String(state.duration || 0);
+      scrub.value = String(state.currentTime);
+      timeEl.textContent = `${formatTime(state.currentTime)} / ${formatTime(state.duration)}`;
+      for (const btn of clipButtons) {
+        btn.setAttribute('aria-pressed', String(btn.dataset.abClip === state.activeClipId));
+      }
+    };
+
+    const applyClipSwitch = (nextClipId: string): void => {
+      if (nextClipId === state.activeClipId) return;
+      const resumeTime = audio.currentTime || state.currentTime;
+      const wasPlaying = !audio.paused || state.playing;
+      state = switchClip(seekTo(state, resumeTime), nextClipId);
+      const next = state.clips.find((c) => c.id === nextClipId);
+      if (!next) return;
+
+      const onLoaded = (): void => {
+        if (Number.isFinite(audio.duration)) {
+          state = { ...state, duration: audio.duration };
+        }
+        audio.currentTime = Math.min(resumeTime, audio.duration || resumeTime);
+        if (wasPlaying) {
+          void audio.play().catch(() => {
+            state = { ...state, playing: false };
+            render();
+          });
+        }
+        render();
+      };
+
+      audio.addEventListener('loadedmetadata', onLoaded, { once: true });
+      audio.src = next.src;
+      audio.load();
+      render();
+    };
+
+    const applyPlayToggle = (): void => {
+      state = togglePlay(state);
+      if (state.playing) {
+        void audio.play().catch(() => {
+          state = { ...state, playing: false };
+          render();
+        });
+      } else {
+        audio.pause();
+      }
+      render();
+    };
+
+    playBtn.addEventListener('click', applyPlayToggle);
+    loopBtn.addEventListener('click', () => {
+      state = toggleLoop(state);
+      render();
+    });
+    scrub.addEventListener('input', () => {
+      const nextTime = Number.parseFloat(scrub.value);
+      state = seekTo(state, nextTime);
+      audio.currentTime = state.currentTime;
+      render();
+    });
+    for (const btn of clipButtons) {
+      btn.addEventListener('click', () => applyClipSwitch(btn.dataset.abClip ?? ''));
+    }
+
+    audio.addEventListener('loadedmetadata', () => {
+      state = { ...state, duration: audio.duration || 0 };
+      render();
+    });
+    audio.addEventListener('timeupdate', () => {
+      state = seekTo(state, audio.currentTime);
+      render();
+    });
+    audio.addEventListener('ended', () => {
+      if (!state.loop) {
+        state = { ...state, playing: false };
+        render();
+      }
+    });
+
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', () => {
+        audio.pause();
+        window.location.reload();
+      });
+    }
+
+    window.addEventListener('keydown', (ev) => {
+      const target = ev.target as HTMLElement | null;
+      const inEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+      const prevClip = state.activeClipId;
+      const prevPlaying = state.playing;
+      const prevTime = state.currentTime;
+      const result = handleTransportKey(state, ev.key, { inEditableTarget: inEditable });
+      if (!result.handled) return;
+      ev.preventDefault();
+      if (result.state.activeClipId !== prevClip) {
+        applyClipSwitch(result.state.activeClipId);
+        return;
+      }
+      if (result.state.playing !== prevPlaying) {
+        applyPlayToggle();
+        return;
+      }
+      state = result.state;
+      if (state.currentTime !== prevTime) {
+        audio.currentTime = state.currentTime;
+      }
+      render();
+    });
+
+    render();
+  }
+</script>
+
+<style>
+  .lj-audio-ab {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+  }
+
+  .lj-audio-head h3 {
+    margin: 0;
+    font-size: var(--text-lg);
+    line-height: var(--leading-tight);
+    color: var(--ink-primary);
+  }
+
+  .lj-audio-desc,
+  .lj-audio-gain-note {
+    margin: var(--space-1) 0 0;
+    font-size: var(--text-sm);
+    color: var(--ink-secondary);
+  }
+
+  .lj-audio-update {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--status-progress-border);
+    border-radius: var(--radius-sm);
+    background: var(--status-progress-bg);
+    color: var(--status-progress-fg);
+    font-size: var(--text-sm);
+  }
+
+  .lj-audio-transport {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--hairline-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+  }
+
+  .lj-audio-btn {
+    padding: 4px 10px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--ink-primary);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .lj-audio-btn[aria-pressed='true'] {
+    border-color: var(--accent-ink);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
+  .lj-audio-scrub {
+    flex: 1 1 180px;
+    min-width: 120px;
+    accent-color: var(--accent-ink);
+  }
+
+  .lj-audio-time {
+    font-size: var(--text-xs);
+    color: var(--ink-muted);
+    white-space: nowrap;
+  }
+
+  .lj-audio-clips {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .lj-audio-clip {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    width: 100%;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .lj-audio-clip[aria-pressed='true'] {
+    border-color: var(--accent-ink);
+    background: var(--accent-soft);
+  }
+
+  .lj-audio-clip-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+  }
+
+  .lj-audio-key {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-xs);
+    background: var(--bg-elevated);
+    font-size: var(--text-xs);
+    color: var(--ink-secondary);
+  }
+
+  .lj-audio-clip-label {
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+
+  .lj-audio-meta,
+  .lj-audio-clip-note,
+  .lj-audio-hints {
+    font-size: var(--text-xs);
+    color: var(--ink-muted);
+  }
+
+  .lj-audio-hints {
+    margin: 0;
+  }
+
+  .lj-audio-hints kbd {
+    padding: 1px 4px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-xs);
+    background: var(--bg-elevated);
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+  }
+</style>
