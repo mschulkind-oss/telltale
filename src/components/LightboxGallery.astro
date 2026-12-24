@@ -1,0 +1,761 @@
+---
+import { DEFAULT_READ_STORAGE_KEY } from '../lib/readState';
+
+export interface GalleryItem {
+  src: string;
+  alt: string;
+  caption?: string;
+  context?: string;
+  meta?: string;
+  expId?: string;
+  reportHref?: string;
+  streamLabel?: string;
+  streamAccent?: string;
+  timestamp?: string;
+}
+
+export interface Props {
+  id: string;
+  items?: GalleryItem[];
+  columns?: 2 | 3 | 4;
+  mode?: 'grid' | 'shared';
+  storageKey?: string;
+}
+
+const {
+  id,
+  items = [],
+  columns = 3,
+  mode = 'grid',
+  storageKey = DEFAULT_READ_STORAGE_KEY,
+} = Astro.props;
+---
+
+<div
+  class="gallery-wrap"
+  data-lightbox-gallery={id}
+  data-lightbox-mode={mode}
+  data-storage-key={storageKey}
+>
+  {mode === 'grid' && items.length > 0 && (
+    <div class:list={['gallery-grid', `gallery-grid--${columns}`]}>
+      {items.map((item, idx) => (
+        <figure class="gallery-card">
+          <button
+            type="button"
+            class="gallery-trigger"
+            data-lb-trigger
+            data-lb-gallery={id}
+            data-lb-index={idx}
+            data-src={item.src}
+            data-alt={item.alt}
+            data-caption={item.caption ?? item.alt}
+            data-context={item.context ?? ''}
+            data-meta={item.meta ?? ''}
+            data-exp-id={item.expId ?? ''}
+            data-report-href={item.reportHref ?? ''}
+            data-stream-label={item.streamLabel ?? ''}
+            data-stream-accent={item.streamAccent ?? ''}
+            data-timestamp={item.timestamp ?? ''}
+            aria-label={`Open ${item.alt} in lightbox`}
+          >
+            <img src={item.src} alt={item.alt} loading="lazy" />
+          </button>
+          {(item.caption || item.meta) && (
+            <figcaption class="gallery-caption">
+              <span class="gallery-caption-text">{item.caption ?? item.alt}</span>
+              {item.meta && <span class="gallery-meta mono tabular">{item.meta}</span>}
+            </figcaption>
+          )}
+        </figure>
+      ))}
+    </div>
+  )}
+
+  <dialog class="lightbox-dialog" aria-label="Image viewer" data-lightbox-dialog>
+    <div class="lightbox-bar">
+      <div class="lightbox-title-group">
+        <div class="lightbox-eyebrow">
+          <span class="lightbox-stream-pill" data-lb-stream hidden>
+            <span class="lightbox-stream-dot" data-lb-stream-dot aria-hidden="true"></span>
+            <span data-lb-stream-label></span>
+          </span>
+          <span class="lightbox-context" data-lb-context></span>
+          <span class="lightbox-timestamp tabular" data-lb-timestamp hidden></span>
+        </div>
+        <span class="lightbox-caption" data-lb-caption></span>
+      </div>
+
+      <div class="lightbox-controls">
+        <span class="lightbox-count tabular" data-lb-count></span>
+        <a
+          class="lb-btn lb-btn--report"
+          data-lb-report
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          hidden
+        >
+          Open report ↗
+        </a>
+        <button
+          type="button"
+          class="lb-btn lb-btn--read"
+          data-lb-read
+          aria-pressed="false"
+          title="Mark as Read (shortcut: R)"
+          hidden
+        >
+          Mark as Read
+        </button>
+        <span class="lb-sep" aria-hidden="true"></span>
+        <button type="button" class="lb-btn" data-lb-zoom-out aria-label="Zoom out">−</button>
+        <button type="button" class="lb-btn tabular" data-lb-zoom-reset aria-label="Reset zoom">100%</button>
+        <button type="button" class="lb-btn" data-lb-zoom-in aria-label="Zoom in">+</button>
+        <button type="button" class="lb-btn" data-lb-prev aria-label="Previous image">← Prev</button>
+        <button type="button" class="lb-btn" data-lb-next aria-label="Next image">Next →</button>
+        <button type="button" class="lb-btn lb-btn--close" data-lb-close aria-label="Close viewer">Close</button>
+      </div>
+    </div>
+
+    <div class="lightbox-stage" data-lb-stage></div>
+
+    <div class="lightbox-meta-panel" data-lb-meta-panel>
+      <div class="lightbox-meta-main">
+        <span class="lightbox-meta-label">Details</span>
+        <span class="lightbox-meta mono tabular" data-lb-meta></span>
+      </div>
+      <div class="lightbox-hints">
+        <span>←/→ flip</span>
+        <span aria-hidden="true">·</span>
+        <span>R read</span>
+        <span aria-hidden="true">·</span>
+        <span>Scroll or +/- zoom</span>
+        <span aria-hidden="true">·</span>
+        <span>Drag pan</span>
+        <span aria-hidden="true">·</span>
+        <span>Esc close</span>
+      </div>
+    </div>
+  </dialog>
+</div>
+
+<script>
+  import {
+    DEFAULT_READ_STORAGE_KEY,
+    READ_STATE_EVENT,
+    getReadStatus,
+    loadReadState,
+    markKeysOpened,
+    markKeysRead,
+    saveReadState,
+  } from '../lib/readState';
+
+  document.querySelectorAll<HTMLElement>('[data-lightbox-gallery]').forEach((root) => {
+    const galleryId = root.dataset.lightboxGallery || '';
+    const storageKey = root.dataset.storageKey || DEFAULT_READ_STORAGE_KEY;
+    const dialog = root.querySelector<HTMLDialogElement>('[data-lightbox-dialog]');
+    if (!dialog || !galleryId) return;
+
+    const stage = dialog.querySelector<HTMLElement>('[data-lb-stage]')!;
+    const img = document.createElement('img');
+    img.className = 'lightbox-img';
+    img.alt = '';
+    img.draggable = false;
+    stage.appendChild(img);
+
+    const streamPill = dialog.querySelector<HTMLElement>('[data-lb-stream]')!;
+    const streamDot = dialog.querySelector<HTMLElement>('[data-lb-stream-dot]')!;
+    const streamLabelEl = dialog.querySelector<HTMLElement>('[data-lb-stream-label]')!;
+    const contextEl = dialog.querySelector<HTMLElement>('[data-lb-context]')!;
+    const timestampEl = dialog.querySelector<HTMLElement>('[data-lb-timestamp]')!;
+    const captionEl = dialog.querySelector<HTMLElement>('[data-lb-caption]')!;
+    const metaEl = dialog.querySelector<HTMLElement>('[data-lb-meta]')!;
+    const countEl = dialog.querySelector<HTMLElement>('[data-lb-count]')!;
+    const reportLinkEl = dialog.querySelector<HTMLAnchorElement>('[data-lb-report]')!;
+    const readBtnEl = dialog.querySelector<HTMLButtonElement>('[data-lb-read]')!;
+    const zoomResetBtn = dialog.querySelector<HTMLButtonElement>('[data-lb-zoom-reset]')!;
+
+    let triggers: HTMLButtonElement[] = [];
+    let index = 0;
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+
+    function getTriggers(): HTMLButtonElement[] {
+      const selector = `[data-lb-trigger][data-lb-gallery="${galleryId}"]`;
+      return Array.from(document.querySelectorAll<HTMLButtonElement>(selector));
+    }
+
+    function getCurrentKeys(btn: HTMLButtonElement | undefined): string[] {
+      if (!btn) return [];
+      const keys: string[] = [];
+      if (btn.dataset.expId) keys.push(btn.dataset.expId);
+      if (btn.dataset.reportHref) keys.push(btn.dataset.reportHref);
+      if (btn.dataset.reportUrls) {
+        btn.dataset.reportUrls.split('|').forEach((u) => {
+          if (u.trim()) keys.push(u.trim());
+        });
+      }
+      return keys;
+    }
+
+    function syncReadButton() {
+      const btn = triggers[index];
+      const keys = getCurrentKeys(btn);
+      if (keys.length === 0) {
+        readBtnEl.hidden = true;
+        return;
+      }
+      const map = loadReadState(storageKey);
+      const status = getReadStatus(map, keys);
+      const isRead = status === 'read';
+      readBtnEl.hidden = false;
+      readBtnEl.classList.toggle('is-read', isRead);
+      readBtnEl.classList.toggle('is-opened', status === 'opened');
+      readBtnEl.setAttribute('aria-pressed', isRead ? 'true' : 'false');
+      readBtnEl.textContent = isRead ? '✓ Read' : 'Mark as Read';
+      readBtnEl.title = isRead ? 'Read — click or press R to undo' : 'Mark as Read (shortcut: R)';
+    }
+
+    function toggleCurrentRead() {
+      const btn = triggers[index];
+      const keys = getCurrentKeys(btn);
+      if (keys.length === 0) return;
+      const map = loadReadState(storageKey);
+      const isRead = getReadStatus(map, keys) === 'read';
+      markKeysRead(map, keys, !isRead, Date.now(), true);
+      saveReadState(map, storageKey);
+      syncReadButton();
+    }
+
+    function applyTransform() {
+      img.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+      zoomResetBtn.textContent = `${Math.round(scale * 100)}%`;
+      stage.classList.toggle('is-zoomed', scale > 1.01);
+    }
+
+    function resetView() {
+      scale = 1;
+      tx = 0;
+      ty = 0;
+      applyTransform();
+    }
+
+    function show(idx: number) {
+      if (triggers.length === 0) return;
+      index = (idx + triggers.length) % triggers.length;
+      const btn = triggers[index];
+
+      img.src = btn.dataset.src || '';
+      img.alt = btn.dataset.alt || '';
+
+      const sLabel = btn.dataset.streamLabel || '';
+      if (sLabel) {
+        streamLabelEl.textContent = sLabel;
+        streamDot.style.background = btn.dataset.streamAccent || 'var(--accent)';
+        streamPill.hidden = false;
+      } else {
+        streamPill.hidden = true;
+      }
+
+      contextEl.textContent = btn.dataset.context || '';
+      contextEl.hidden = !btn.dataset.context;
+
+      const ts = btn.dataset.timestamp || '';
+      timestampEl.textContent = ts;
+      timestampEl.hidden = !ts;
+
+      captionEl.textContent = btn.dataset.caption || btn.dataset.alt || '';
+      metaEl.textContent = btn.dataset.meta || 'No additional notes';
+      countEl.textContent = `${index + 1} / ${triggers.length}`;
+
+      const reportHref = btn.dataset.reportHref || '';
+      if (reportHref) {
+        reportLinkEl.href = reportHref;
+        const isInternalDoc = reportHref.startsWith('/docs/');
+        if (isInternalDoc) {
+          reportLinkEl.removeAttribute('target');
+          reportLinkEl.removeAttribute('rel');
+        } else {
+          reportLinkEl.target = '_blank';
+          reportLinkEl.rel = 'noopener noreferrer';
+        }
+        reportLinkEl.hidden = false;
+      } else {
+        reportLinkEl.hidden = true;
+      }
+
+      const keys = getCurrentKeys(btn);
+      if (keys.length > 0) {
+        const map = loadReadState(storageKey);
+        if (markKeysOpened(map, keys)) {
+          saveReadState(map, storageKey);
+        }
+      }
+      syncReadButton();
+      resetView();
+    }
+
+    function zoomBy(factor: number) {
+      scale = Math.max(1, Math.min(6, +(scale * factor).toFixed(2)));
+      if (scale === 1) {
+        tx = 0;
+        ty = 0;
+      }
+      applyTransform();
+    }
+
+    document.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest<HTMLButtonElement>(`[data-lb-trigger][data-lb-gallery="${galleryId}"]`);
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const all = getTriggers();
+      const visible = all.filter((el) => !el.closest('[hidden]'));
+      triggers = visible.length > 0 ? visible : all;
+      const found = triggers.indexOf(btn);
+      show(found >= 0 ? found : 0);
+      dialog.showModal();
+    });
+
+    readBtnEl.addEventListener('click', toggleCurrentRead);
+
+    reportLinkEl.addEventListener('click', () => {
+      const btn = triggers[index];
+      const keys = getCurrentKeys(btn);
+      if (keys.length > 0) {
+        const map = loadReadState(storageKey);
+        if (markKeysOpened(map, keys)) {
+          saveReadState(map, storageKey);
+        }
+      }
+    });
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === storageKey && dialog.open) syncReadButton();
+    });
+    window.addEventListener(READ_STATE_EVENT, () => {
+      if (dialog.open) syncReadButton();
+    });
+
+    dialog.querySelector('[data-lb-close]')?.addEventListener('click', () => dialog.close());
+    dialog.querySelector('[data-lb-prev]')?.addEventListener('click', () => show(index - 1));
+    dialog.querySelector('[data-lb-next]')?.addEventListener('click', () => show(index + 1));
+    dialog.querySelector('[data-lb-zoom-in]')?.addEventListener('click', () => zoomBy(1.3));
+    dialog.querySelector('[data-lb-zoom-out]')?.addEventListener('click', () => zoomBy(1 / 1.3));
+    zoomResetBtn.addEventListener('click', resetView);
+
+    stage.addEventListener('dblclick', () => {
+      if (scale > 1.01) {
+        resetView();
+      } else {
+        zoomBy(2);
+      }
+    });
+
+    stage.addEventListener(
+      'wheel',
+      (e) => {
+        if (!dialog.open) return;
+        e.preventDefault();
+        zoomBy(e.deltaY < 0 ? 1.18 : 1 / 1.18);
+      },
+      { passive: false }
+    );
+
+    function endDrag() {
+      dragging = false;
+    }
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || scale <= 1.01) return;
+      dragging = true;
+      startX = e.clientX - tx;
+      startY = e.clientY - ty;
+      stage.setPointerCapture(e.pointerId);
+    });
+
+    stage.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      if ((e.buttons & 1) === 0) {
+        endDrag();
+        return;
+      }
+      tx = e.clientX - startX;
+      ty = e.clientY - startY;
+      applyTransform();
+    });
+
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+    stage.addEventListener('contextmenu', endDrag);
+    window.addEventListener('blur', endDrag);
+
+    dialog.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key;
+      if (key === 'ArrowRight') {
+        e.preventDefault();
+        show(index + 1);
+      } else if (key === 'ArrowLeft') {
+        e.preventDefault();
+        show(index - 1);
+      } else if (key === '+' || key === '=') {
+        zoomBy(1.25);
+      } else if (key === '-') {
+        zoomBy(1 / 1.25);
+      } else if (key === '0') {
+        resetView();
+      } else if (key === 'r' || key === 'R' || key === 'm' || key === 'M') {
+        e.preventDefault();
+        toggleCurrentRead();
+      }
+    });
+
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+  });
+</script>
+
+<style>
+  .gallery-grid {
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .gallery-grid--2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gallery-grid--3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .gallery-grid--4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .gallery-card {
+    margin: 0;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+
+  .gallery-trigger {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: var(--bg-inset);
+    cursor: zoom-in;
+  }
+
+  /* Zero hover zoom/fade per Studio Light design rules */
+  .gallery-trigger img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+  }
+
+  .gallery-caption {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 8px 10px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .gallery-meta {
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .lightbox-dialog {
+    width: min(96vw, 1580px);
+    height: min(94vh, 1000px);
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-overlay);
+    overflow: hidden;
+  }
+
+  .lightbox-dialog::backdrop {
+    background: rgba(25, 25, 24, 0.56);
+    backdrop-filter: blur(4px);
+  }
+
+  .lightbox-dialog[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+
+  .lightbox-bar {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 10px 14px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-default);
+  }
+
+  .lightbox-title-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .lightbox-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .lightbox-stream-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-default);
+    background: var(--bg-inset);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .lightbox-stream-pill[hidden] {
+    display: none;
+  }
+
+  .lightbox-stream-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .lightbox-context {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--accent-ink, var(--accent));
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lightbox-timestamp {
+    font-size: 11px;
+    color: var(--text-muted);
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-inset);
+    border: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+
+  .lightbox-timestamp[hidden] {
+    display: none;
+  }
+
+  .lightbox-caption {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lightbox-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .lightbox-count {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-right: 4px;
+    white-space: nowrap;
+  }
+
+  .lb-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--border-default);
+    margin: 0 2px;
+  }
+
+  .lb-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-default);
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font-size: var(--text-xs);
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .lb-btn[hidden] {
+    display: none;
+  }
+
+  .lb-btn:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+    text-decoration: none;
+  }
+
+  .lb-btn--report {
+    color: var(--status-report-fg);
+    background: var(--status-report-bg);
+    border-color: var(--status-report-border);
+  }
+
+  .lb-btn--report:hover {
+    background: #dbeafe;
+    border-color: #93c5fd;
+    color: #1e3a8a;
+  }
+
+  .lb-btn--read {
+    color: var(--accent-ink, var(--accent-strong));
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+  }
+
+  .lb-btn--read.is-read {
+    color: var(--status-done-fg);
+    background: var(--status-done-bg);
+    border-color: var(--status-done-border);
+  }
+
+  .lb-btn--close {
+    border-color: var(--border-strong);
+    color: var(--text-secondary);
+  }
+
+  .lightbox-stage {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: var(--bg-mat, var(--bg-canvas));
+    touch-action: none;
+  }
+
+  .lightbox-stage.is-zoomed {
+    cursor: grab;
+  }
+
+  .lightbox-stage.is-zoomed:active {
+    cursor: grabbing;
+  }
+
+  .lightbox-stage :global(.lightbox-img) {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    transform-origin: center center;
+    user-select: none;
+    transition: transform 80ms ease-out;
+  }
+
+  .lightbox-stage.is-zoomed :global(.lightbox-img) {
+    transition: none;
+  }
+
+  .lightbox-meta-panel {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: 8px 14px;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-default);
+    font-size: var(--text-xs);
+  }
+
+  .lightbox-meta-main {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .lightbox-meta-label {
+    color: var(--text-muted);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .lightbox-meta {
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .lightbox-hints {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 960px) {
+    .gallery-grid--3,
+    .gallery-grid--4 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .lightbox-bar,
+    .lightbox-meta-panel {
+      flex-wrap: wrap;
+    }
+
+    .lightbox-hints {
+      display: none;
+    }
+  }
+</style>

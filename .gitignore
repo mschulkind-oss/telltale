@@ -1,0 +1,17 @@
+# Dependencies & builds
+node_modules/
+dist/
+.astro/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local OS / editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.env
+.env.*

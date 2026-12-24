@@ -1,0 +1,15 @@
+{
+  "name": "lab-journal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared Astro Studio Light shell, per-item experiment manifest tools, and domain plugin primitives for experiment report journals.",
+  "scripts": {
+    "test:ts": "node --test src/lib/*.test.ts",
+    "test:py": "python3 -m unittest discover -s tools -p 'test_*.py' -v",
+    "test": "node --test src/lib/*.test.ts && python3 -m unittest discover -s tools -p 'test_*.py' -v"
+  },
+  "peerDependencies": {
+    "astro": "^5.0.0"
+  }
+}
