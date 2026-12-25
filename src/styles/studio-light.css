@@ -1,9 +1,12 @@
-/* lab-journal — Unified 2-Theme Studio Light Design System
- * Pure CSS custom properties (zero JS styling runtime):
- *   1. Warm Paper (default): #FAF9F5 ivory canvas, #FFFFFF surfaces, #191918 ink, #D97757 terracotta accent
- *   2. Crisp Gallery:        #FFFFFF gallery canvas, #F7F7F8 stone surfaces, #0D0D0D ink, #2563EB cobalt accent
+/* lab-journal — Single-Theme Per-Workspace Studio Light Design System
+ * Pure CSS custom properties (zero JS styling runtime).
+ * Set `data-studio-theme="<preset>"` on `<html>` (no runtime switcher chrome):
+ *   - warm-paper      (default / blender):         #FAF9F5 ivory, #D97757 terracotta
+ *   - studio-mist     (potato-music-lab):          #F3F7F7 mist, #0F766E deep teal + #B45309 brass VU
+ *   - moss-parchment  (gamedev / Shoebox):         #F4F5EE moss parchment, #2E6B46 forest + #B5842A ochre
+ *   - stone-linen     (tillr-charters):            #F6F4F7 stone linen, #7E2E53 plum
+ *   - cool-slate      (seatbench starting lane):   #F4F6F9 cool slate, #1D4ED8 cobalt
  *
- * Set `data-studio-theme="warm-paper" | "crisp-gallery"` on `<html>`.
  * Design rules: zero hover zoom/fade on media cards, zero horizontal scroll strips for galleries.
  */
 
@@ -110,36 +113,114 @@
   color-scheme: light;
 }
 
-:root[data-studio-theme='crisp-gallery'] {
-  /* Crisp Gallery — pure gallery light surfaces */
-  --bg-canvas: #ffffff;
-  --bg-surface: #f7f7f8;
-  --bg-elevated: #efeff2;
-  --bg-hover: #e7e8ec;
-  --bg-mat: #f2f3f5;
-  --bg-topbar: rgba(255, 255, 255, 0.94);
+:root[data-studio-theme='studio-mist'] {
+  /* potato-music-lab — cool acoustic-studio mist + deep teal & brass VU */
+  --bg-canvas: #f3f7f7;
+  --bg-surface: #ffffff;
+  --bg-elevated: #e8f0f0;
+  --bg-hover: #dde8e8;
+  --bg-mat: #eaf1f1;
+  --bg-topbar: rgba(243, 247, 247, 0.96);
 
-  --hairline-subtle: #e6e7eb;
-  --hairline: #d7d9e0;
-  --hairline-strong: #b6bac5;
+  --hairline-subtle: #dde7e7;
+  --hairline: #cbd9d9;
+  --hairline-strong: #a7bcbc;
 
-  --ink-primary: #0d0d0d;
-  --ink-secondary: #44464d;
-  --ink-muted: #62656e;
-  --ink-inverse: #ffffff;
+  --ink-primary: #132224;
+  --ink-secondary: #34484b;
+  --ink-muted: #52676a;
+  --ink-inverse: #f3f7f7;
 
-  /* Cobalt accent */
+  --accent: #0f766e;
+  --accent-ink: #115e59;
+  --accent-strong: #134e4a;
+  --accent-soft: rgba(15, 118, 110, 0.11);
+  --accent-border: rgba(15, 118, 110, 0.42);
+  --accent-secondary: #b45309;
+
+  --shadow-overlay: 0 28px 72px rgba(19, 34, 36, 0.22);
+}
+
+:root[data-studio-theme='moss-parchment'] {
+  /* gamedev (Shoebox) — soft moss parchment + forest green & ochre */
+  --bg-canvas: #f4f5ee;
+  --bg-surface: #ffffff;
+  --bg-elevated: #eaede2;
+  --bg-hover: #dfe3d5;
+  --bg-mat: #ecefe4;
+  --bg-topbar: rgba(244, 245, 238, 0.96);
+
+  --hairline-subtle: #e0e3d6;
+  --hairline: #cdd2c1;
+  --hairline-strong: #adb59e;
+
+  --ink-primary: #1d241c;
+  --ink-secondary: #3a4538;
+  --ink-muted: #566353;
+  --ink-inverse: #f4f5ee;
+
+  --accent: #2e6b46;
+  --accent-ink: #245638;
+  --accent-strong: #1b422b;
+  --accent-soft: rgba(46, 107, 70, 0.11);
+  --accent-border: rgba(46, 107, 70, 0.42);
+  --accent-secondary: #b5842a;
+
+  --shadow-overlay: 0 28px 72px rgba(29, 36, 28, 0.22);
+}
+
+:root[data-studio-theme='stone-linen'] {
+  /* tillr-charters — neutral stone linen + plum/burgundy */
+  --bg-canvas: #f6f4f7;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ece8ee;
+  --bg-hover: #e2dce6;
+  --bg-mat: #eeebf0;
+  --bg-topbar: rgba(246, 244, 247, 0.96);
+
+  --hairline-subtle: #e4dfe7;
+  --hairline: #d4ccd9;
+  --hairline-strong: #b6aab8;
+
+  --ink-primary: #1f1c22;
+  --ink-secondary: #433c48;
+  --ink-muted: #605766;
+  --ink-inverse: #f6f4f7;
+
+  --accent: #7e2e53;
+  --accent-ink: #632140;
+  --accent-strong: #4d1932;
+  --accent-soft: rgba(126, 46, 83, 0.11);
+  --accent-border: rgba(126, 46, 83, 0.42);
+
+  --shadow-overlay: 0 28px 72px rgba(31, 28, 34, 0.22);
+}
+
+:root[data-studio-theme='cool-slate'] {
+  /* seatbench starting lane — crisp cool slate + cobalt */
+  --bg-canvas: #f4f6f9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #e9edf3;
+  --bg-hover: #dee4ee;
+  --bg-mat: #ebeff5;
+  --bg-topbar: rgba(244, 246, 249, 0.96);
+
+  --hairline-subtle: #dfe4ec;
+  --hairline: #cdd5e1;
+  --hairline-strong: #aab5c6;
+
+  --ink-primary: #111827;
+  --ink-secondary: #374151;
+  --ink-muted: #525d6f;
+  --ink-inverse: #f4f6f9;
+
   --accent: #2563eb;
   --accent-ink: #1d4ed8;
   --accent-strong: #1e40af;
   --accent-soft: rgba(37, 99, 235, 0.09);
-  --accent-border: rgba(37, 99, 235, 0.34);
+  --accent-border: rgba(37, 99, 235, 0.36);
 
-  --status-pending-fg: #4b5563;
-  --status-pending-bg: #f3f4f6;
-  --status-pending-border: #d7d9e0;
-
-  --shadow-overlay: 0 28px 72px rgba(13, 13, 13, 0.2);
+  --shadow-overlay: 0 28px 72px rgba(17, 24, 39, 0.2);
 }
 
 *,

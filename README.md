@@ -8,7 +8,13 @@ Instead of maintaining a single shared registry file that causes merge conflicts
 
 ## Core design rules
 
-- **Two light editorial themes:** **Warm Paper** (default: `#FAF9F5` ivory canvas, `#FFFFFF` surfaces, `#191918` ink, `#D97757` terracotta accent) and **Crisp Gallery** (`#FFFFFF` canvas, `#F7F7F8` stone surfaces, `#0D0D0D` ink, `#2563EB` cobalt accent), persisted via `localStorage` with zero-FOUC restoration.
+- **Per-workspace single-theme presets (no runtime switcher chrome):** Set `data-studio-theme="<preset>"` on `<html>` (or pass `theme="<preset>"` to `StudioLightLayout.astro`). Built-in presets:
+  - `warm-paper` (default / `blender`): `#FAF9F5` ivory canvas, `#D97757` terracotta accent
+  - `studio-mist` (`potato-music-lab`): `#F3F7F7` mist canvas, `#0F766E` deep teal + `#B45309` brass VU
+  - `moss-parchment` (`gamedev` / Shoebox): `#F4F5EE` moss parchment, `#2E6B46` forest green + `#B5842A` ochre
+  - `stone-linen` (`tillr-charters`): `#F6F4F7` stone linen, `#7E2E53` plum/burgundy
+  - `cool-slate` (`seatbench` starting lane): `#F4F6F9` cool slate, `#2563EB` cobalt
+- **Direct dependency, not vendored forks:** Consumers should depend on `mschulkind/lab-journal` directly (git dependency via `package.json` or git submodule) using the package `exports` map (`lab-journal/styles/studio-light.css`, `lab-journal/plugins/*`, `lab-journal/schemas/experiment.schema.json`, `lab-journal/tools/experiment_manifest.py`) rather than copying files into each repo. Put any per-repo tweaks in a tiny local CSS override instead of forking `studio-light.css`.
 - **No distracting motion:** zero hover zoom/fade on cards or thumbnails, and zero horizontal scroll strips for experiment galleries.
 - **Single live-sync channel per tab:** one shared `EventSource('/api/events')` + 10s visible `/api/version` poll + `BroadcastChannel` sync across tabs, with clean static-mode fallback when `/api/version` returns 404 or `live !== true`, and reload deferral while a `<dialog>` is open.
 - **Two-state read tracking:** `unread` → `opened` (when clicked or previewed in the lightbox) → `read` (explicit toggle or `R` shortcut), stored in `localStorage` with canonical URL keys.

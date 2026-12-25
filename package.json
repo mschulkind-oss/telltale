@@ -4,6 +4,15 @@
   "private": true,
   "type": "module",
   "description": "Shared Astro Studio Light shell, per-item experiment manifest tools, and domain plugin primitives for experiment report journals.",
+  "exports": {
+    "./styles/studio-light.css": "./src/styles/studio-light.css",
+    "./layouts/StudioLightLayout.astro": "./src/layouts/StudioLightLayout.astro",
+    "./components/*": "./src/components/*",
+    "./lib/*": "./src/lib/*",
+    "./plugins/*": "./plugins/*",
+    "./schemas/experiment.schema.json": "./schemas/experiment.schema.json",
+    "./tools/experiment_manifest.py": "./tools/experiment_manifest.py"
+  },
   "scripts": {
     "test:ts": "node --test src/lib/*.test.ts",
     "test:py": "python3 -m unittest discover -s tools -p 'test_*.py' -v",

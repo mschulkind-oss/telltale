@@ -14,6 +14,8 @@ export interface Props {
   brandHref?: string;
   active?: string;
   navItems?: NavItem[];
+  theme?: 'warm-paper' | 'studio-mist' | 'moss-parchment' | 'stone-linen' | 'cool-slate' | string;
+  /** @deprecated Runtime theme switcher removed; kept optional for caller compatibility. */
   themeStorageKey?: string;
   readStorageKey?: string;
   liveSyncChannel?: string;
@@ -32,12 +34,12 @@ const DEFAULT_NAV: NavItem[] = [
 
 const {
   title,
-  description = 'Experiment report journal with Warm Paper and Crisp Gallery light themes.',
+  description = 'Experiment report journal with per-workspace Studio Light presets.',
   brandName = 'Lab Journal',
   brandHref = '/',
   active = 'home',
   navItems = DEFAULT_NAV,
-  themeStorageKey = 'lab-journal-theme-v1',
+  theme = 'warm-paper',
   readStorageKey = 'lab-journal-viewed-v1',
   liveSyncChannel = 'lab-journal-live-sync',
   enableLiveSync = true,
@@ -49,8 +51,7 @@ const {
 <!doctype html>
 <html
   lang="en"
-  data-studio-theme="warm-paper"
-  data-theme-storage-key={themeStorageKey}
+  data-studio-theme={theme}
   data-read-storage-key={readStorageKey}
   data-live-sync-channel={liveSyncChannel}
   data-live-sync-enabled={enableLiveSync ? 'true' : 'false'}
@@ -60,17 +61,6 @@ const {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
     <title>{title}</title>
-    <!-- Zero-FOUC theme restoration before first paint -->
-    <script is:inline define:vars={{ themeStorageKey }}>
-      (function () {
-        try {
-          var saved = localStorage.getItem(themeStorageKey);
-          if (saved === 'crisp-gallery' || saved === 'warm-paper') {
-            document.documentElement.setAttribute('data-studio-theme', saved);
-          }
-        } catch (e) {}
-      })();
-    </script>
   </head>
   <body class:list={[fullViewport && 'is-full-viewport']}>
     <header class="studio-topbar">
@@ -100,29 +90,6 @@ const {
 
         <div class="studio-topbar-right">
           <slot name="topbar-meta" />
-
-          <div class="theme-toggle" role="group" aria-label="Light studio theme">
-            <button
-              type="button"
-              class="theme-opt is-active"
-              data-studio-theme-btn="warm-paper"
-              aria-pressed="true"
-              title="Warm Paper theme (ivory ground, terracotta accent)"
-            >
-              <span class="theme-swatch theme-swatch--warm" aria-hidden="true"></span>
-              <span>Warm Paper</span>
-            </button>
-            <button
-              type="button"
-              class="theme-opt"
-              data-studio-theme-btn="crisp-gallery"
-              aria-pressed="false"
-              title="Crisp Gallery theme (pure white ground, cobalt accent)"
-            >
-              <span class="theme-swatch theme-swatch--crisp" aria-hidden="true"></span>
-              <span>Crisp Gallery</span>
-            </button>
-          </div>
         </div>
       </div>
     </header>
@@ -147,45 +114,10 @@ const {
       import { formatJournalTimestamp, type TimestampFormat } from '../lib/timestamps';
 
       const rootEl = document.documentElement;
-      const themeKey = rootEl.dataset.themeStorageKey || 'lab-journal-theme-v1';
       const channelName = rootEl.dataset.liveSyncChannel || 'lab-journal-live-sync';
       const enableLiveSync = rootEl.dataset.liveSyncEnabled !== 'false';
 
-      // 1. Two-theme toggle persistence
-      const buttons = Array.from(
-        document.querySelectorAll<HTMLButtonElement>('[data-studio-theme-btn]')
-      );
-
-      function applyTheme(theme: string, persist = true) {
-        const valid = theme === 'crisp-gallery' ? 'crisp-gallery' : 'warm-paper';
-        rootEl.setAttribute('data-studio-theme', valid);
-        buttons.forEach((btn) => {
-          const isActive = btn.dataset.studioThemeBtn === valid;
-          btn.classList.toggle('is-active', isActive);
-          btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-        });
-        if (persist) {
-          try {
-            localStorage.setItem(themeKey, valid);
-          } catch {
-            // ignore storage errors
-          }
-        }
-      }
-
-      applyTheme(rootEl.getAttribute('data-studio-theme') || 'warm-paper', false);
-      buttons.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          applyTheme(btn.dataset.studioThemeBtn || 'warm-paper', true);
-        });
-      });
-      window.addEventListener('storage', (e) => {
-        if (e.key === themeKey && e.newValue) {
-          applyTheme(e.newValue, false);
-        }
-      });
-
-      // 2. Live relative timestamp ticker (refreshes every 60s and on tab visibility)
+      // 1. Live relative timestamp ticker (refreshes every 60s and on tab visibility)
       function tickTimestamps() {
         const nowMs = Date.now();
         document.querySelectorAll<HTMLElement>('[data-ts-ms]').forEach((el) => {
@@ -219,6 +151,7 @@ const {
     top: 0;
     z-index: 50;
     background: var(--bg-topbar);
+    border-top: 4px solid var(--accent);
     border-bottom: 1px solid var(--hairline);
     backdrop-filter: blur(8px);
   }
@@ -293,59 +226,6 @@ const {
     font-size: var(--text-xs);
     color: var(--ink-muted);
     white-space: nowrap;
-  }
-
-  .theme-toggle {
-    display: inline-flex;
-    align-items: center;
-    padding: 4px;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--hairline);
-    background: var(--bg-elevated);
-    gap: 4px;
-  }
-
-  .theme-opt {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-pill);
-    background: transparent;
-    color: var(--ink-secondary);
-    font-size: var(--text-2xs);
-    font-weight: 600;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-  }
-
-  .theme-opt:hover {
-    color: var(--ink-primary);
-  }
-
-  .theme-opt.is-active {
-    background: var(--bg-surface);
-    border-color: var(--hairline);
-    color: var(--ink-primary);
-  }
-
-  .theme-swatch {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-
-  .theme-swatch--warm {
-    background: #d97757;
-    border: 1px solid #a34522;
-  }
-
-  .theme-swatch--crisp {
-    background: #2563eb;
-    border: 1px solid #1d4ed8;
   }
 
   .studio-shell {
