@@ -1,0 +1,1920 @@
+---
+/**
+ * Visual-first live image wall / discovery feed component.
+ *
+ * Features:
+ * - Newest-first responsive grid with 3 densities (`large`, `grid`, `dense`)
+ * - Zero hover zoom/fade per Studio Light design rules
+ * - Offscreen `new Image()` atomic swap when an existing image path is overwritten
+ * - SSE live-prepend with zero full-page reload (listens to `StudioLightLayout`'s shared SSE bus)
+ * - Batched IntersectionObserver scroll append (default 60 tiles at a time)
+ * - Canonical-ID anchored full-resolution `<dialog>` lightbox with zoom, pan, and keyboard nav
+ * - Per-item unseen tracking persisted to `localStorage` with cross-tab sync
+ */
+import type { FeedItem, FeedScanResult, FeedStreamMeta } from '../lib/feed';
+import { formatEditorialDateTime, formatRelativeAge } from '../lib/timestamps';
+
+export interface Props {
+  snapshot: FeedScanResult;
+  streams?: FeedStreamMeta[];
+  apiUrl?: string;
+  initialBatch?: number;
+  seenStorageKey?: string;
+  densityStorageKey?: string;
+  pollIntervalMs?: number;
+  sseEventPrefix?: string;
+  sseReasons?: string[];
+  showStatusPill?: boolean;
+  id?: string;
+}
+
+const {
+  snapshot,
+  streams = [],
+  apiUrl = '/api/feed?limit=500',
+  initialBatch = 60,
+  seenStorageKey = 'lab-journal-feed-seen-v1',
+  densityStorageKey = 'lab-journal-feed-density-v1',
+  pollIntervalMs = 15_000,
+  sseEventPrefix = 'lab-journal',
+  sseReasons = ['image', 'renders', 'report', 'waves', 'media'],
+  showStatusPill = true,
+  id = 'lj-live-feed',
+} = Astro.props;
+
+const nowMs = Date.now();
+const initialItems: FeedItem[] = snapshot.items.slice(0, initialBatch);
+
+const streamMetaList: Array<{ id: string; label: string; shortLabel: string; accent: string }> =
+  streams.map((s) => ({
+    id: s.id,
+    label: s.label,
+    shortLabel: s.shortLabel || s.label,
+    accent: s.accent || 'var(--accent)',
+  }));
+
+const streamById = new Map(streamMetaList.map((s) => [s.id, s]));
+
+const streamCounts: Record<string, number> = { all: snapshot.items.length };
+for (const s of streamMetaList) {
+  streamCounts[s.id] = 0;
+}
+for (const item of snapshot.items) {
+  streamCounts[item.stream] = (streamCounts[item.stream] ?? 0) + 1;
+}
+
+const embeddedPayload = JSON.stringify({
+  snapshot,
+  streams: streamMetaList,
+  initialBatch,
+  apiUrl,
+  seenStorageKey,
+  densityStorageKey,
+  pollIntervalMs,
+  sseEventPrefix,
+  sseReasons,
+}).replace(/</g, '\\u003c');
+---
+
+<div class="lj-feed" data-lj-feed={id}>
+  <!-- Slim sticky control bar -->
+  <div class="lj-feed-controls" role="region" aria-label="Feed filters and layout">
+    <div class="lj-feed-controls-inner">
+      {streamMetaList.length > 0 && (
+        <div class="lj-feed-stream-pills" role="group" aria-label="Filter by stream">
+          <button
+            type="button"
+            class="lj-feed-pill is-active"
+            data-stream-filter="all"
+            aria-pressed="true"
+          >
+            <span>All</span>
+            <span class="lj-feed-pill-count tabular" data-stream-count="all">{streamCounts.all}</span>
+          </button>
+
+          {streamMetaList.map((s) => (
+            <button
+              type="button"
+              class="lj-feed-pill"
+              data-stream-filter={s.id}
+              aria-pressed="false"
+              style={`--pill-accent: ${s.accent};`}
+            >
+              <span class="lj-feed-pill-dot" aria-hidden="true"></span>
+              <span>{s.shortLabel}</span>
+              <span class="lj-feed-pill-count tabular" data-stream-count={s.id}>
+                {streamCounts[s.id] ?? 0}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div class="lj-feed-controls-right">
+        {showStatusPill && (
+          <span class="lj-feed-status tabular" data-feed-status>
+            <span class="lj-feed-live-dot" data-feed-live-dot aria-hidden="true"></span>
+            <span data-feed-live-label>Connecting…</span>
+            <span class="lj-feed-status-sep" aria-hidden="true">·</span>
+            <span data-feed-count>
+              {snapshot.items.length}{snapshot.total > snapshot.items.length ? ` / ${snapshot.total}` : ''} images
+            </span>
+          </span>
+        )}
+
+        <button
+          type="button"
+          class="lj-feed-unseen-btn"
+          data-feed-unseen-toggle
+          aria-pressed="false"
+          title="Show only images you have not opened yet"
+        >
+          <span class="lj-feed-unseen-dot" aria-hidden="true"></span>
+          <span>Unseen</span>
+          <span class="lj-feed-unseen-count tabular" data-feed-unseen-count>{snapshot.items.length}</span>
+        </button>
+
+        <button
+          type="button"
+          class="lj-feed-mark-seen-btn"
+          data-feed-mark-seen
+          title="Mark all currently loaded images as seen"
+        >
+          Mark seen
+        </button>
+
+        <div class="lj-feed-density-seg" role="group" aria-label="Gallery density">
+          <button
+            type="button"
+            class="lj-feed-seg-btn"
+            data-density="large"
+            aria-pressed="false"
+            title="Large plates"
+          >
+            Large
+          </button>
+          <button
+            type="button"
+            class="lj-feed-seg-btn is-active"
+            data-density="grid"
+            aria-pressed="true"
+            title="Balanced grid"
+          >
+            Grid
+          </button>
+          <button
+            type="button"
+            class="lj-feed-seg-btn"
+            data-density="dense"
+            aria-pressed="false"
+            title="Dense contact sheet"
+          >
+            Dense
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Visual-first image gallery -->
+  <section class="lj-feed-stage" aria-label="Live image discovery feed">
+    <div class="lj-feed-grid is-density-grid" data-feed-grid>
+      {initialItems.map((item) => {
+        const meta = streamById.get(item.stream);
+        const accent = meta?.accent ?? 'var(--accent)';
+        const shortLabel = meta?.shortLabel ?? item.stream;
+        const ageText = formatRelativeAge(item.mtimeMs, nowMs);
+        const fullDate = formatEditorialDateTime(item.mtimeMs, nowMs);
+        const isoDate = new Date(item.mtimeMs).toISOString();
+        const imgUrl = `${item.src}?v=${item.mtimeMs}`;
+
+        return (
+          <figure
+            class="lj-feed-tile"
+            data-feed-tile
+            data-id={item.id}
+            data-stream={item.stream}
+            data-mtime={item.mtimeMs}
+            style={`--tile-accent: ${accent};`}
+          >
+            <div class="lj-feed-frame">
+              <button
+                type="button"
+                class="lj-feed-open-btn"
+                data-feed-open
+                aria-label={`Inspect ${item.label}`}
+              >
+                <img src={imgUrl} alt={item.label} loading="lazy" decoding="async" />
+              </button>
+            </div>
+            <figcaption class="lj-feed-foot">
+              <span class="lj-feed-stream-dot" title={shortLabel} aria-hidden="true"></span>
+              <span
+                class="lj-feed-label"
+                title={item.sourceDir ? `${item.label} — ${item.sourceDir}` : item.label}
+              >
+                {item.label}
+              </span>
+              <time
+                class="lj-feed-age tabular"
+                datetime={isoDate}
+                data-ts-ms={item.mtimeMs}
+                data-ts-format="age"
+                title={fullDate}
+              >
+                {ageText}
+              </time>
+              {item.reportUrl && (
+                <a
+                  class="lj-feed-report-link"
+                  href={item.reportUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={item.reportTitle ? `Open report: ${item.reportTitle}` : 'Open report'}
+                  data-feed-report
+                >
+                  Report ↗
+                </a>
+              )}
+            </figcaption>
+          </figure>
+        );
+      })}
+    </div>
+
+    <div class="lj-feed-empty" data-feed-empty hidden>
+      <p class="lj-feed-empty-title" data-feed-empty-title>No images match this filter.</p>
+      <p class="lj-feed-empty-hint" data-feed-empty-hint>
+        Switch to All streams or turn off the Unseen filter.
+      </p>
+    </div>
+
+    <div class="lj-feed-sentinel" data-feed-sentinel aria-hidden="true"></div>
+  </section>
+
+  <!-- Canonical-ID Anchored Full-Resolution Lightbox -->
+  <dialog class="lj-feed-lightbox" data-feed-lightbox aria-label="Full-resolution image viewer">
+    <div class="lj-lb-topbar">
+      <div class="lj-lb-title-wrap">
+        <span class="lj-lb-stream-badge" data-lb-stream-badge>
+          <span class="lj-lb-stream-dot" data-lb-stream-dot aria-hidden="true"></span>
+          <span data-lb-stream-label></span>
+        </span>
+        <h2 class="lj-lb-title" data-lb-title></h2>
+        <time class="lj-lb-age tabular" data-lb-age></time>
+      </div>
+
+      <div class="lj-lb-actions">
+        <span class="lj-lb-pos tabular" data-lb-pos></span>
+        <a
+          class="lj-lb-btn lj-lb-btn--report"
+          data-lb-report
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+          hidden
+        >
+          Open Report ↗
+        </a>
+        <span class="lj-lb-sep" aria-hidden="true"></span>
+        <button type="button" class="lj-lb-btn" data-lb-zoom-out aria-label="Zoom out">−</button>
+        <button type="button" class="lj-lb-btn tabular" data-lb-zoom-reset aria-label="Reset zoom (0)">
+          100%
+        </button>
+        <button type="button" class="lj-lb-btn" data-lb-zoom-in aria-label="Zoom in">+</button>
+        <button type="button" class="lj-lb-btn" data-lb-prev aria-label="Previous image (Left arrow)">
+          ←
+        </button>
+        <button type="button" class="lj-lb-btn" data-lb-next aria-label="Next image (Right arrow)">
+          →
+        </button>
+        <button type="button" class="lj-lb-btn lj-lb-btn--close" data-lb-close aria-label="Close (Esc)">
+          Close
+        </button>
+      </div>
+    </div>
+
+    <div class="lj-lb-stage" data-lb-stage>
+      <img class="lj-lb-img" data-lb-img alt="" draggable="false" />
+    </div>
+
+    <div class="lj-lb-footer">
+      <span class="lj-lb-path mono" data-lb-path></span>
+      <span class="lj-lb-hints">
+        <span>←/→ browse</span>
+        <span aria-hidden="true">·</span>
+        <span>Scroll zoom</span>
+        <span aria-hidden="true">·</span>
+        <span>Drag pan</span>
+        <span aria-hidden="true">·</span>
+        <span>0 reset</span>
+        <span aria-hidden="true">·</span>
+        <span>Esc close</span>
+      </span>
+    </div>
+  </dialog>
+
+  <script type="application/json" data-feed-snapshot set:html={embeddedPayload}></script>
+</div>
+
+<script>
+  import {
+    diffFeedSnapshot,
+    isFeedItemUnseen,
+    stepCanonicalLightboxId,
+    type FeedItem,
+    type FeedScanResult,
+  } from '../lib/feed';
+  import { formatEditorialDateTime, formatRelativeAge } from '../lib/timestamps';
+
+  interface StreamMeta {
+    id: string;
+    label: string;
+    shortLabel: string;
+    accent: string;
+  }
+
+  interface BootPayload {
+    snapshot: FeedScanResult;
+    streams: StreamMeta[];
+    initialBatch: number;
+    apiUrl: string;
+    seenStorageKey: string;
+    densityStorageKey: string;
+    pollIntervalMs: number;
+    sseEventPrefix: string;
+    sseReasons: string[];
+  }
+
+  const MAX_SEEN_ENTRIES = 5000;
+
+  document.querySelectorAll<HTMLElement>('[data-lj-feed]').forEach((root) => {
+    const snapEl = root.querySelector<HTMLScriptElement>('[data-feed-snapshot]');
+    if (!snapEl) return;
+    const boot = JSON.parse(snapEl.textContent || '{}') as BootPayload;
+
+    const batchSize = boot.initialBatch || 60;
+    const seenStorageKey = boot.seenStorageKey || 'lab-journal-feed-seen-v1';
+    const densityStorageKey = boot.densityStorageKey || 'lab-journal-feed-density-v1';
+    const apiUrl = boot.apiUrl || '/api/feed?limit=500';
+    const pollIntervalMs = boot.pollIntervalMs || 15_000;
+    const ssePrefix = boot.sseEventPrefix || 'lab-journal';
+    const sseReasonSet = new Set(boot.sseReasons || ['image', 'renders', 'report', 'waves', 'media']);
+
+    const streamById = new Map<string, StreamMeta>();
+    for (const s of boot.streams || []) {
+      streamById.set(s.id, s);
+    }
+
+    // DOM refs scoped to this component instance
+    const gridEl = root.querySelector<HTMLElement>('[data-feed-grid]')!;
+    const sentinelEl = root.querySelector<HTMLElement>('[data-feed-sentinel]')!;
+    const emptyEl = root.querySelector<HTMLElement>('[data-feed-empty]')!;
+    const emptyTitleEl = root.querySelector<HTMLElement>('[data-feed-empty-title]')!;
+    const emptyHintEl = root.querySelector<HTMLElement>('[data-feed-empty-hint]')!;
+    const liveDotEl = root.querySelector<HTMLElement>('[data-feed-live-dot]');
+    const liveLabelEl = root.querySelector<HTMLElement>('[data-feed-live-label]');
+    const countEl = root.querySelector<HTMLElement>('[data-feed-count]');
+    const unseenToggleBtn = root.querySelector<HTMLButtonElement>('[data-feed-unseen-toggle]')!;
+    const unseenCountEl = root.querySelector<HTMLElement>('[data-feed-unseen-count]')!;
+    const markSeenBtn = root.querySelector<HTMLButtonElement>('[data-feed-mark-seen]')!;
+    const streamBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-stream-filter]'));
+    const densityBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-density]'));
+
+    // Lightbox DOM refs
+    const dialog = root.querySelector<HTMLDialogElement>('[data-feed-lightbox]')!;
+    const lbStage = dialog.querySelector<HTMLElement>('[data-lb-stage]')!;
+    const lbImg = dialog.querySelector<HTMLImageElement>('[data-lb-img]')!;
+    const lbStreamBadge = dialog.querySelector<HTMLElement>('[data-lb-stream-badge]')!;
+    const lbStreamDot = dialog.querySelector<HTMLElement>('[data-lb-stream-dot]')!;
+    const lbStreamLabel = dialog.querySelector<HTMLElement>('[data-lb-stream-label]')!;
+    const lbTitle = dialog.querySelector<HTMLElement>('[data-lb-title]')!;
+    const lbAge = dialog.querySelector<HTMLElement>('[data-lb-age]')!;
+    const lbPos = dialog.querySelector<HTMLElement>('[data-lb-pos]')!;
+    const lbReport = dialog.querySelector<HTMLAnchorElement>('[data-lb-report]')!;
+    const lbPath = dialog.querySelector<HTMLElement>('[data-lb-path]')!;
+    const lbZoomReset = dialog.querySelector<HTMLButtonElement>('[data-lb-zoom-reset]')!;
+
+    // Core state
+    const itemsById = new Map<string, FeedItem>();
+    let orderedIds: string[] = [];
+    const tileMap = new Map<string, HTMLElement>();
+    const newArrivalIds = new Set<string>();
+
+    let totalServerCount = boot.snapshot?.total ?? 0;
+    let activeStream = 'all';
+    let unseenOnly = false;
+    let density: 'large' | 'grid' | 'dense' = 'grid';
+    let renderedLimit = batchSize;
+
+    // Lightbox state (anchored by canonical `id`)
+    let activeLightboxId: string | null = null;
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+    let dragging = false;
+    let dragPointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+
+    let seenMap: Record<string, number> = loadSeenMap();
+
+    function loadSeenMap(): Record<string, number> {
+      try {
+        const raw = localStorage.getItem(seenStorageKey);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const out: Record<string, number> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+            else if (v === true) out[k] = 1;
+          }
+          return out;
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return {};
+    }
+
+    function saveSeenMap() {
+      try {
+        const entries = Object.entries(seenMap);
+        if (entries.length > MAX_SEEN_ENTRIES) {
+          entries.sort((a, b) => b[1] - a[1]);
+          seenMap = Object.fromEntries(entries.slice(0, MAX_SEEN_ENTRIES));
+        }
+        localStorage.setItem(seenStorageKey, JSON.stringify(seenMap));
+      } catch {
+        // ignore quota/storage errors
+      }
+    }
+
+    function markItemSeen(item: FeedItem) {
+      const now = Math.max(Date.now(), item.mtimeMs);
+      const prev = seenMap[item.id] ?? 0;
+      if (prev >= item.mtimeMs) return;
+      seenMap[item.id] = now;
+      saveSeenMap();
+      const tile = tileMap.get(item.id);
+      if (tile) tile.classList.remove('is-unseen');
+      updateToolbarCounts();
+    }
+
+    function sortOrderedIds() {
+      orderedIds.sort((a, b) => {
+        const ia = itemsById.get(a);
+        const ib = itemsById.get(b);
+        if (!ia || !ib) return a.localeCompare(b);
+        return ib.mtimeMs - ia.mtimeMs || a.localeCompare(b);
+      });
+    }
+
+    function matchesFilter(item: FeedItem): boolean {
+      if (activeStream !== 'all' && item.stream !== activeStream) return false;
+      if (unseenOnly && !isFeedItemUnseen(item, seenMap)) return false;
+      return true;
+    }
+
+    function getFilteredIds(): string[] {
+      const out: string[] = [];
+      for (const id of orderedIds) {
+        const item = itemsById.get(id);
+        if (item && matchesFilter(item)) out.push(id);
+      }
+      return out;
+    }
+
+    /**
+     * Offscreen `new Image()` preload + monotonic token guard so overwritten images
+     * swap atomically with zero flash and zero race conditions.
+     */
+    function swapImageAtomic(targetImg: HTMLImageElement, nextSrc: string, nextAlt: string) {
+      if (targetImg.getAttribute('src') === nextSrc) {
+        targetImg.alt = nextAlt;
+        return;
+      }
+      const token = String((Number(targetImg.dataset.swapToken || '0') || 0) + 1);
+      targetImg.dataset.swapToken = token;
+      const preloader = new Image();
+      preloader.decoding = 'async';
+      preloader.onload = () => {
+        if (targetImg.dataset.swapToken !== token) return;
+        targetImg.src = nextSrc;
+        targetImg.alt = nextAlt;
+      };
+      preloader.src = nextSrc;
+    }
+
+    function createTileElement(item: FeedItem, isNewArrival = false): HTMLElement {
+      const meta = streamById.get(item.stream);
+      const accent = meta?.accent ?? 'var(--accent)';
+      const shortLabel = meta?.shortLabel ?? item.stream;
+
+      const fig = document.createElement('figure');
+      fig.className = 'lj-feed-tile';
+      if (isFeedItemUnseen(item, seenMap)) fig.classList.add('is-unseen');
+      if (isNewArrival) fig.classList.add('is-new-arrival');
+      fig.dataset.feedTile = '';
+      fig.dataset.id = item.id;
+      fig.dataset.stream = item.stream;
+      fig.dataset.mtime = String(item.mtimeMs);
+      fig.style.setProperty('--tile-accent', accent);
+
+      const frame = document.createElement('div');
+      frame.className = 'lj-feed-frame';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lj-feed-open-btn';
+      btn.dataset.feedOpen = '';
+      btn.setAttribute('aria-label', `Inspect ${item.label}`);
+
+      const img = document.createElement('img');
+      img.src = `${item.src}?v=${item.mtimeMs}`;
+      img.alt = item.label;
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      btn.appendChild(img);
+      frame.appendChild(btn);
+
+      if (isNewArrival) {
+        const badge = document.createElement('span');
+        badge.className = 'lj-feed-new-badge';
+        badge.textContent = 'NEW';
+        frame.appendChild(badge);
+      }
+
+      const foot = document.createElement('figcaption');
+      foot.className = 'lj-feed-foot';
+
+      const dot = document.createElement('span');
+      dot.className = 'lj-feed-stream-dot';
+      dot.title = shortLabel;
+      dot.setAttribute('aria-hidden', 'true');
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'lj-feed-label';
+      labelEl.textContent = item.label;
+      labelEl.title = item.sourceDir ? `${item.label} — ${item.sourceDir}` : item.label;
+
+      const ageEl = document.createElement('time');
+      ageEl.className = 'lj-feed-age tabular';
+      ageEl.dateTime = new Date(item.mtimeMs).toISOString();
+      ageEl.dataset.tsMs = String(item.mtimeMs);
+      ageEl.dataset.tsFormat = 'age';
+      ageEl.title = formatEditorialDateTime(item.mtimeMs);
+      ageEl.textContent = formatRelativeAge(item.mtimeMs);
+
+      foot.append(dot, labelEl, ageEl);
+
+      if (item.reportUrl) {
+        const a = document.createElement('a');
+        a.className = 'lj-feed-report-link';
+        a.href = item.reportUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.dataset.feedReport = '';
+        a.title = item.reportTitle ? `Open report: ${item.reportTitle}` : 'Open report';
+        a.textContent = 'Report ↗';
+        foot.appendChild(a);
+      }
+
+      fig.append(frame, foot);
+      return fig;
+    }
+
+    function updateExistingTileInPlace(tile: HTMLElement, item: FeedItem) {
+      tile.dataset.mtime = String(item.mtimeMs);
+      tile.classList.toggle('is-unseen', isFeedItemUnseen(item, seenMap));
+
+      const img = tile.querySelector<HTMLImageElement>('.lj-feed-open-btn img');
+      if (img) {
+        swapImageAtomic(img, `${item.src}?v=${item.mtimeMs}`, item.label);
+      }
+
+      const labelEl = tile.querySelector<HTMLElement>('.lj-feed-label');
+      if (labelEl) {
+        labelEl.textContent = item.label;
+        labelEl.title = item.sourceDir ? `${item.label} — ${item.sourceDir}` : item.label;
+      }
+
+      const ageEl = tile.querySelector<HTMLTimeElement>('.lj-feed-age');
+      if (ageEl) {
+        ageEl.dateTime = new Date(item.mtimeMs).toISOString();
+        ageEl.dataset.tsMs = String(item.mtimeMs);
+        ageEl.title = formatEditorialDateTime(item.mtimeMs);
+        ageEl.textContent = formatRelativeAge(item.mtimeMs);
+      }
+
+      const foot = tile.querySelector<HTMLElement>('.lj-feed-foot');
+      if (foot) {
+        let reportEl = foot.querySelector<HTMLAnchorElement>('[data-feed-report]');
+        if (item.reportUrl) {
+          if (!reportEl) {
+            reportEl = document.createElement('a');
+            reportEl.className = 'lj-feed-report-link';
+            reportEl.target = '_blank';
+            reportEl.rel = 'noopener noreferrer';
+            reportEl.dataset.feedReport = '';
+            reportEl.textContent = 'Report ↗';
+            foot.appendChild(reportEl);
+          }
+          reportEl.href = item.reportUrl;
+          reportEl.title = item.reportTitle ? `Open report: ${item.reportTitle}` : 'Open report';
+        } else if (reportEl) {
+          reportEl.remove();
+        }
+      }
+    }
+
+    function updateToolbarCounts() {
+      const counts: Record<string, number> = { all: orderedIds.length };
+      for (const s of streamById.keys()) counts[s] = 0;
+
+      let unseenTotal = 0;
+      let unseenInStream = 0;
+
+      for (const id of orderedIds) {
+        const item = itemsById.get(id);
+        if (!item) continue;
+        counts[item.stream] = (counts[item.stream] ?? 0) + 1;
+        if (isFeedItemUnseen(item, seenMap)) {
+          unseenTotal += 1;
+          if (activeStream === 'all' || item.stream === activeStream) {
+            unseenInStream += 1;
+          }
+        }
+      }
+
+      root.querySelectorAll<HTMLElement>('[data-stream-count]').forEach((el) => {
+        const sid = el.dataset.streamCount || 'all';
+        el.textContent = String(counts[sid] ?? 0);
+      });
+
+      unseenCountEl.textContent = String(activeStream === 'all' ? unseenTotal : unseenInStream);
+      markSeenBtn.disabled = unseenInStream === 0;
+
+      const loaded = orderedIds.length;
+      const total = Math.max(totalServerCount, loaded);
+      if (countEl) {
+        countEl.textContent =
+          total > loaded ? `${loaded} / ${total} images` : `${loaded} images`;
+      }
+    }
+
+    function updateEmptyState(filteredCount: number) {
+      emptyEl.hidden = filteredCount > 0;
+      if (filteredCount === 0) {
+        if (unseenOnly) {
+          emptyTitleEl.textContent = 'All caught up — no unseen images here.';
+          emptyHintEl.textContent =
+            'Turn off Unseen to browse the full gallery, or wait for new images to arrive.';
+        } else {
+          emptyTitleEl.textContent = 'No images in this stream yet.';
+          emptyHintEl.textContent =
+            'Switch back to All to inspect images across every stream.';
+        }
+      }
+    }
+
+    function getOrCreateTile(item: FeedItem): HTMLElement {
+      let tile = tileMap.get(item.id);
+      if (!tile) {
+        tile = createTileElement(item, newArrivalIds.has(item.id));
+        tileMap.set(item.id, tile);
+      } else {
+        tile.classList.toggle('is-unseen', isFeedItemUnseen(item, seenMap));
+      }
+      return tile;
+    }
+
+    function renderFilteredGrid() {
+      const filtered = getFilteredIds();
+      const targetIds = filtered.slice(0, renderedLimit);
+      const frag = document.createDocumentFragment();
+      for (const id of targetIds) {
+        const item = itemsById.get(id);
+        if (item) frag.appendChild(getOrCreateTile(item));
+      }
+      gridEl.replaceChildren(frag);
+      updateEmptyState(filtered.length);
+    }
+
+    function appendNextBatch() {
+      const filtered = getFilteredIds();
+      const currentVisible = gridEl.children.length;
+      if (currentVisible >= filtered.length) return;
+
+      const nextLimit = Math.min(filtered.length, Math.max(renderedLimit, currentVisible) + batchSize);
+      renderedLimit = nextLimit;
+
+      const present = new Set<string>();
+      for (let i = 0; i < gridEl.children.length; i++) {
+        const id = (gridEl.children[i] as HTMLElement).dataset.id;
+        if (id) present.add(id);
+      }
+
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < nextLimit; i++) {
+        const id = filtered[i];
+        if (!id || present.has(id)) continue;
+        const item = itemsById.get(id);
+        if (item) frag.appendChild(getOrCreateTile(item));
+      }
+
+      if (frag.childNodes.length > 0) {
+        gridEl.appendChild(frag);
+      }
+    }
+
+    function prependNewItemsCleanly(newItems: FeedItem[], showNewBadge = true) {
+      if (newItems.length === 0) return;
+      const addedIds: string[] = [];
+
+      for (const item of newItems) {
+        if (!itemsById.has(item.id)) {
+          itemsById.set(item.id, item);
+          orderedIds.push(item.id);
+          if (showNewBadge) newArrivalIds.add(item.id);
+          addedIds.push(item.id);
+        }
+      }
+
+      if (addedIds.length === 0) return;
+      sortOrderedIds();
+
+      const matchingNew = newItems.filter((item) => addedIds.includes(item.id) && matchesFilter(item));
+      if (matchingNew.length > 0) {
+        const frag = document.createDocumentFragment();
+        for (const item of matchingNew) {
+          const tile = createTileElement(item, showNewBadge);
+          tileMap.set(item.id, tile);
+          frag.appendChild(tile);
+        }
+        gridEl.insertBefore(frag, gridEl.firstChild);
+        renderedLimit += matchingNew.length;
+      }
+
+      updateToolbarCounts();
+      updateEmptyState(getFilteredIds().length);
+      if (dialog.open) syncLightboxPositionCounter();
+    }
+
+    function applyFeedDiff(payload: FeedScanResult, allowNewBadge = true) {
+      if (!payload || !Array.isArray(payload.items)) return;
+      if (typeof payload.total === 'number' && payload.total >= 0) {
+        totalServerCount = payload.total;
+      }
+
+      const { brandNew, updated } = diffFeedSnapshot(itemsById, payload.items);
+
+      for (const incoming of updated) {
+        itemsById.set(incoming.id, incoming);
+        const tile = tileMap.get(incoming.id);
+        if (tile) updateExistingTileInPlace(tile, incoming);
+        if (dialog.open && activeLightboxId === incoming.id) {
+          renderLightboxForItem(incoming, false);
+        }
+      }
+
+      if (updated.length > 0) {
+        sortOrderedIds();
+      }
+
+      if (brandNew.length > 0) {
+        prependNewItemsCleanly(brandNew, allowNewBadge);
+      }
+
+      updateToolbarCounts();
+      updateEmptyState(getFilteredIds().length);
+      if (dialog.open) syncLightboxPositionCounter();
+    }
+
+    // ---- Lightbox Logic (anchored by canonical `id`) ----
+
+    function applyLightboxTransform() {
+      lbImg.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+      lbZoomReset.textContent = `${Math.round(scale * 100)}%`;
+      lbStage.classList.toggle('is-zoomed', scale > 1.01);
+    }
+
+    function resetLightboxZoom() {
+      scale = 1;
+      tx = 0;
+      ty = 0;
+      applyLightboxTransform();
+    }
+
+    function zoomLightboxBy(factor: number) {
+      scale = Math.max(1, Math.min(8, +(scale * factor).toFixed(2)));
+      if (scale <= 1.01) {
+        scale = 1;
+        tx = 0;
+        ty = 0;
+      }
+      applyLightboxTransform();
+    }
+
+    function syncLightboxPositionCounter() {
+      if (!activeLightboxId) return;
+      const filtered = getFilteredIds();
+      const idx = filtered.indexOf(activeLightboxId);
+      if (idx >= 0) {
+        lbPos.textContent = `${idx + 1} / ${filtered.length}`;
+      } else {
+        const allIdx = orderedIds.indexOf(activeLightboxId);
+        lbPos.textContent = allIdx >= 0 ? `${allIdx + 1} / ${orderedIds.length}` : '';
+      }
+    }
+
+    function renderLightboxForItem(item: FeedItem, resetZoom = true) {
+      activeLightboxId = item.id;
+      const meta = streamById.get(item.stream);
+      const accent = meta?.accent ?? 'var(--accent)';
+      const shortLabel = meta?.shortLabel ?? item.stream;
+
+      const nextLbSrc = `${item.src}?v=${item.mtimeMs}`;
+      if (!resetZoom && lbImg.getAttribute('src')) {
+        swapImageAtomic(lbImg, nextLbSrc, item.label);
+      } else {
+        lbImg.src = nextLbSrc;
+        lbImg.alt = item.label;
+      }
+
+      lbStreamDot.style.background = accent;
+      lbStreamLabel.textContent = shortLabel;
+      lbStreamBadge.hidden = !shortLabel;
+
+      lbTitle.textContent = item.label;
+      lbTitle.title = item.label;
+
+      lbAge.textContent = formatRelativeAge(item.mtimeMs);
+      lbAge.setAttribute('datetime', new Date(item.mtimeMs).toISOString());
+      lbAge.dataset.tsMs = String(item.mtimeMs);
+      lbAge.dataset.tsFormat = 'age';
+      lbAge.title = formatEditorialDateTime(item.mtimeMs);
+
+      lbPath.textContent = item.id;
+
+      if (item.reportUrl) {
+        lbReport.href = item.reportUrl;
+        lbReport.title = item.reportTitle ? `Open report: ${item.reportTitle}` : 'Open Report';
+        lbReport.hidden = false;
+      } else {
+        lbReport.hidden = true;
+      }
+
+      syncLightboxPositionCounter();
+      markItemSeen(item);
+      if (resetZoom) resetLightboxZoom();
+    }
+
+    function openLightboxById(id: string) {
+      const item = itemsById.get(id);
+      if (!item) return;
+      renderLightboxForItem(item, true);
+      if (!dialog.open) dialog.showModal();
+    }
+
+    function stepLightbox(delta: number) {
+      const nextId = stepCanonicalLightboxId(activeLightboxId, getFilteredIds(), orderedIds, delta);
+      if (!nextId) return;
+      const nextItem = itemsById.get(nextId);
+      if (nextItem) renderLightboxForItem(nextItem, true);
+    }
+
+    function endPanDrag() {
+      if (dragging && dragPointerId !== null) {
+        try {
+          if (lbStage.hasPointerCapture(dragPointerId)) {
+            lbStage.releasePointerCapture(dragPointerId);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      dragging = false;
+      dragPointerId = null;
+      lbStage.classList.remove('is-dragging');
+    }
+
+    lbStage.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || scale <= 1.01) return;
+      dragging = true;
+      dragPointerId = e.pointerId;
+      startX = e.clientX - tx;
+      startY = e.clientY - ty;
+      lbStage.classList.add('is-dragging');
+      try {
+        lbStage.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    });
+
+    lbStage.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      if ((e.buttons & 1) === 0) {
+        endPanDrag();
+        return;
+      }
+      tx = e.clientX - startX;
+      ty = e.clientY - startY;
+      applyLightboxTransform();
+    });
+
+    lbStage.addEventListener('pointerup', endPanDrag);
+    lbStage.addEventListener('pointercancel', endPanDrag);
+    lbStage.addEventListener('lostpointercapture', endPanDrag);
+    lbStage.addEventListener('contextmenu', endPanDrag);
+    window.addEventListener('blur', endPanDrag);
+
+    lbStage.addEventListener(
+      'wheel',
+      (e) => {
+        if (!dialog.open) return;
+        e.preventDefault();
+        zoomLightboxBy(e.deltaY < 0 ? 1.18 : 1 / 1.18);
+      },
+      { passive: false }
+    );
+
+    lbStage.addEventListener('dblclick', () => {
+      if (scale > 1.01) resetLightboxZoom();
+      else zoomLightboxBy(2.5);
+    });
+
+    dialog.querySelector('[data-lb-prev]')?.addEventListener('click', () => stepLightbox(-1));
+    dialog.querySelector('[data-lb-next]')?.addEventListener('click', () => stepLightbox(1));
+    dialog.querySelector('[data-lb-zoom-in]')?.addEventListener('click', () => zoomLightboxBy(1.3));
+    dialog.querySelector('[data-lb-zoom-out]')?.addEventListener('click', () => zoomLightboxBy(1 / 1.3));
+    lbZoomReset.addEventListener('click', resetLightboxZoom);
+    dialog.querySelector('[data-lb-close]')?.addEventListener('click', () => dialog.close());
+
+    dialog.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepLightbox(1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepLightbox(-1);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        resetLightboxZoom();
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        zoomLightboxBy(1.25);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        zoomLightboxBy(1 / 1.25);
+      }
+    });
+
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+
+    dialog.addEventListener('close', () => {
+      endPanDrag();
+      activeLightboxId = null;
+    });
+
+    gridEl.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-feed-report]')) return;
+      const openBtn = target.closest<HTMLElement>('[data-feed-open]');
+      if (!openBtn) return;
+      const tile = openBtn.closest<HTMLElement>('[data-feed-tile]');
+      const id = tile?.dataset.id;
+      if (id) openLightboxById(id);
+    });
+
+    // ---- Controls & Filters ----
+
+    function setDensity(next: string, persist = true) {
+      density = next === 'large' || next === 'dense' ? next : 'grid';
+      gridEl.classList.remove('is-density-large', 'is-density-grid', 'is-density-dense');
+      gridEl.classList.add(`is-density-${density}`);
+      densityBtns.forEach((btn) => {
+        const active = btn.dataset.density === density;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      if (persist) {
+        try {
+          localStorage.setItem(densityStorageKey, density);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    function setStreamFilter(streamId: string, syncUrl = true) {
+      activeStream = streamId === 'all' || streamById.has(streamId) ? streamId : 'all';
+      renderedLimit = batchSize;
+      streamBtns.forEach((btn) => {
+        const active = (btn.dataset.streamFilter || 'all') === activeStream;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      if (syncUrl) {
+        try {
+          const url = new URL(window.location.href);
+          if (activeStream === 'all') url.searchParams.delete('stream');
+          else url.searchParams.set('stream', activeStream);
+          window.history.replaceState(null, '', url.toString());
+        } catch {
+          // ignore
+        }
+      }
+      updateToolbarCounts();
+      renderFilteredGrid();
+    }
+
+    streamBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setStreamFilter(btn.dataset.streamFilter || 'all', true);
+      });
+    });
+
+    densityBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setDensity(btn.dataset.density || 'grid', true);
+      });
+    });
+
+    unseenToggleBtn.addEventListener('click', () => {
+      unseenOnly = !unseenOnly;
+      renderedLimit = batchSize;
+      unseenToggleBtn.classList.toggle('is-active', unseenOnly);
+      unseenToggleBtn.setAttribute('aria-pressed', unseenOnly ? 'true' : 'false');
+      renderFilteredGrid();
+    });
+
+    markSeenBtn.addEventListener('click', () => {
+      const now = Date.now();
+      for (const id of orderedIds) {
+        const item = itemsById.get(id);
+        if (!item) continue;
+        if (activeStream !== 'all' && item.stream !== activeStream) continue;
+        seenMap[id] = Math.max(now, item.mtimeMs);
+        const tile = tileMap.get(id);
+        if (tile) tile.classList.remove('is-unseen');
+      }
+      saveSeenMap();
+      updateToolbarCounts();
+      if (unseenOnly) renderFilteredGrid();
+    });
+
+    window.addEventListener('storage', (e) => {
+      if (e.key === seenStorageKey) {
+        seenMap = loadSeenMap();
+        for (const [id, tile] of tileMap.entries()) {
+          const item = itemsById.get(id);
+          if (item) tile.classList.toggle('is-unseen', isFeedItemUnseen(item, seenMap));
+        }
+        updateToolbarCounts();
+        if (unseenOnly) renderFilteredGrid();
+      }
+    });
+
+    // ---- IntersectionObserver batched scroll-append ----
+
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) appendNextBatch();
+          }
+        },
+        { rootMargin: '600px 0px' }
+      );
+      io.observe(sentinelEl);
+    }
+
+    // ---- Shared SSE bus + visible-tab poll fallback (zero full-page reload) ----
+
+    let liveMode: 'connecting' | 'live' | 'snapshot' = 'connecting';
+    let feedFetchInFlight = false;
+    let fetchDebounceTimer: number | null = null;
+    let isStaticHost = false;
+
+    function setLiveBadge(mode: 'connecting' | 'live' | 'snapshot') {
+      liveMode = mode;
+      liveDotEl?.classList.toggle('is-live', mode === 'live');
+      liveDotEl?.classList.toggle('is-snapshot', mode === 'snapshot');
+      if (liveLabelEl) {
+        liveLabelEl.textContent =
+          mode === 'live' ? 'Live SSE' : mode === 'snapshot' ? 'Snapshot' : 'Connecting…';
+      }
+      root.dispatchEvent(
+        new CustomEvent('lab-journal:feed-status', {
+          bubbles: true,
+          detail: { mode, loaded: orderedIds.length, total: totalServerCount },
+        })
+      );
+    }
+
+    async function fetchFeedUpdates(allowNewBadge = true) {
+      if (feedFetchInFlight || isStaticHost) return;
+      feedFetchInFlight = true;
+      try {
+        const res = await fetch(apiUrl, { cache: 'no-store' });
+        if (res.status === 404) {
+          isStaticHost = true;
+          setLiveBadge('snapshot');
+          return;
+        }
+        if (!res.ok) return;
+        const data = (await res.json()) as FeedScanResult;
+        if (data && data.live === false) {
+          isStaticHost = true;
+          setLiveBadge('snapshot');
+        } else if (data && data.live === true) {
+          setLiveBadge('live');
+        }
+        applyFeedDiff(data, allowNewBadge);
+      } catch {
+        // Transient offline / dev restart — retry on next SSE event or poll
+      } finally {
+        feedFetchInFlight = false;
+      }
+    }
+
+    function scheduleFeedFetch(allowNewBadge = true) {
+      if (isStaticHost) return;
+      if (fetchDebounceTimer !== null) {
+        window.clearTimeout(fetchDebounceTimer);
+      }
+      fetchDebounceTimer = window.setTimeout(() => {
+        fetchDebounceTimer = null;
+        void fetchFeedUpdates(allowNewBadge);
+      }, 220);
+    }
+
+    function bindSharedSseBus() {
+      const win = window as Window & { __labJournalLive?: { state?: string } };
+
+      const onOpen = () => {
+        if (isStaticHost) return;
+        setLiveBadge('live');
+      };
+
+      const onUpdate = (ev: Event) => {
+        if (isStaticHost) return;
+        setLiveBadge('live');
+        const detail = (ev as CustomEvent<{ reason?: string }>).detail;
+        const reason = detail?.reason;
+        if (!reason || sseReasonSet.has(reason)) {
+          scheduleFeedFetch(true);
+        }
+      };
+
+      const onError = (ev: Event) => {
+        const detail = (ev as CustomEvent<{ reason?: string }>).detail;
+        if (detail?.reason === 'static') {
+          isStaticHost = true;
+          setLiveBadge('snapshot');
+          return;
+        }
+        if (liveMode === 'connecting') {
+          setLiveBadge('snapshot');
+        }
+      };
+
+      window.addEventListener(`${ssePrefix}:sse-open`, onOpen);
+      window.addEventListener(`${ssePrefix}:sse-connected`, onOpen);
+      window.addEventListener(`${ssePrefix}:sse-update`, onUpdate);
+      window.addEventListener(`${ssePrefix}:version-change`, () => scheduleFeedFetch(true));
+      window.addEventListener(`${ssePrefix}:sse-error`, onError);
+
+      if (win.__labJournalLive?.state === 'live') {
+        onOpen();
+      } else if (win.__labJournalLive?.state === 'snapshot') {
+        setLiveBadge('snapshot');
+      }
+    }
+
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !isStaticHost) {
+        void fetchFeedUpdates(true);
+      }
+    }, pollIntervalMs);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && !isStaticHost) {
+        void fetchFeedUpdates(true);
+      }
+    });
+
+    const cleanup = () => {
+      window.clearInterval(pollTimer);
+      if (fetchDebounceTimer !== null) {
+        window.clearTimeout(fetchDebounceTimer);
+        fetchDebounceTimer = null;
+      }
+    };
+    window.addEventListener('pagehide', cleanup);
+    window.addEventListener('beforeunload', cleanup);
+
+    // ---- Initial Hydration (adopt SSR tiles with zero flash) ----
+
+    const initialList = boot.snapshot?.items || [];
+    for (const item of initialList) {
+      itemsById.set(item.id, item);
+      orderedIds.push(item.id);
+    }
+    sortOrderedIds();
+
+    gridEl.querySelectorAll<HTMLElement>('[data-feed-tile]').forEach((tile) => {
+      const id = tile.dataset.id;
+      if (!id) return;
+      tileMap.set(id, tile);
+      const item = itemsById.get(id);
+      if (item) {
+        tile.classList.toggle('is-unseen', isFeedItemUnseen(item, seenMap));
+      }
+    });
+
+    try {
+      const savedDensity = localStorage.getItem(densityStorageKey);
+      if (savedDensity === 'large' || savedDensity === 'grid' || savedDensity === 'dense') {
+        setDensity(savedDensity, false);
+      }
+    } catch {
+      // ignore
+    }
+
+    const urlStream = new URLSearchParams(window.location.search).get('stream');
+    if (urlStream && streamById.has(urlStream)) {
+      setStreamFilter(urlStream, false);
+    } else {
+      updateToolbarCounts();
+      updateEmptyState(getFilteredIds().length);
+    }
+
+    bindSharedSseBus();
+    void fetchFeedUpdates(false);
+  });
+</script>
+
+<style>
+  .lj-feed-controls {
+    position: sticky;
+    top: 53px;
+    z-index: 30;
+    margin: -20px -24px 14px;
+    padding: 8px 24px;
+    background: var(--bg-topbar);
+    border-bottom: 1px solid var(--hairline);
+    backdrop-filter: blur(8px);
+  }
+
+  .lj-feed-controls-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .lj-feed-stream-pills {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .lj-feed-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline);
+    background: var(--bg-surface);
+    color: var(--ink-secondary);
+    font-size: var(--text-xs);
+    font-weight: 550;
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .lj-feed-pill:hover {
+    border-color: var(--hairline-strong);
+    background: var(--bg-elevated);
+    color: var(--ink-primary);
+  }
+
+  .lj-feed-pill.is-active {
+    background: var(--ink-primary);
+    border-color: var(--ink-primary);
+    color: var(--ink-inverse);
+  }
+
+  .lj-feed-pill-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--pill-accent, var(--accent));
+    flex-shrink: 0;
+  }
+
+  .lj-feed-pill.is-active .lj-feed-pill-dot {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+  }
+
+  .lj-feed-pill-count {
+    font-size: var(--text-2xs);
+    opacity: 0.78;
+  }
+
+  .lj-feed-controls-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+
+  .lj-feed-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline-subtle);
+    background: var(--bg-surface);
+    color: var(--ink-muted);
+    font-size: var(--text-2xs);
+    white-space: nowrap;
+  }
+
+  .lj-feed-status-sep {
+    color: var(--hairline-strong);
+  }
+
+  .lj-feed-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ink-muted);
+    flex-shrink: 0;
+  }
+
+  .lj-feed-live-dot.is-live {
+    background: var(--status-live-fg);
+  }
+
+  .lj-feed-live-dot.is-snapshot {
+    background: var(--hairline-strong);
+  }
+
+  .lj-feed-unseen-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline);
+    background: var(--bg-surface);
+    color: var(--ink-secondary);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .lj-feed-unseen-btn:hover {
+    border-color: var(--hairline-strong);
+    color: var(--ink-primary);
+  }
+
+  .lj-feed-unseen-btn.is-active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-ink);
+  }
+
+  .lj-feed-unseen-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .lj-feed-unseen-count {
+    font-size: var(--text-2xs);
+    color: inherit;
+    opacity: 0.85;
+  }
+
+  .lj-feed-mark-seen-btn {
+    padding: 4px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--hairline);
+    background: var(--bg-surface);
+    color: var(--ink-secondary);
+    font-size: var(--text-xs);
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .lj-feed-mark-seen-btn:hover:not(:disabled) {
+    background: var(--bg-elevated);
+    border-color: var(--hairline-strong);
+    color: var(--ink-primary);
+  }
+
+  .lj-feed-mark-seen-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .lj-feed-density-seg {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .lj-feed-seg-btn {
+    padding: 4px 9px;
+    border: 0;
+    border-right: 1px solid var(--hairline-subtle);
+    background: transparent;
+    color: var(--ink-secondary);
+    font-size: var(--text-xs);
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .lj-feed-seg-btn:last-child {
+    border-right: 0;
+  }
+
+  .lj-feed-seg-btn:hover {
+    background: var(--bg-elevated);
+    color: var(--ink-primary);
+  }
+
+  .lj-feed-seg-btn.is-active {
+    background: var(--ink-primary);
+    color: var(--ink-inverse);
+  }
+
+  .lj-feed-stage {
+    min-height: 50vh;
+  }
+
+  .lj-feed-grid {
+    display: grid;
+  }
+
+  .lj-feed-grid.is-density-large {
+    grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+    gap: 14px;
+  }
+
+  .lj-feed-grid.is-density-grid {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 10px;
+  }
+
+  .lj-feed-grid.is-density-dense {
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 8px;
+  }
+
+  /* Zero hover zoom/fade per Studio Light design rules — crisp hairline accent only */
+  .lj-feed-grid :global(.lj-feed-tile) {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    border: 1px solid var(--hairline-subtle);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    transition: border-color 120ms ease;
+  }
+
+  .lj-feed-grid :global(.lj-feed-tile:hover) {
+    border-color: var(--accent-ink);
+  }
+
+  .lj-feed-grid :global(.lj-feed-tile.is-new-arrival) {
+    border-color: var(--accent-border);
+  }
+
+  .lj-feed-grid :global(.lj-feed-frame) {
+    position: relative;
+    background: var(--bg-mat);
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+  }
+
+  .lj-feed-grid.is-density-dense :global(.lj-feed-frame) {
+    aspect-ratio: 4 / 3;
+  }
+
+  .lj-feed-grid :global(.lj-feed-open-btn) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+  }
+
+  .lj-feed-grid :global(.lj-feed-open-btn img) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    padding: 3px;
+    transform: none;
+    opacity: 1;
+    transition: none;
+  }
+
+  .lj-feed-grid :global(.lj-feed-new-badge) {
+    position: absolute;
+    top: 7px;
+    left: 7px;
+    padding: 2px 6px;
+    border-radius: var(--radius-xs);
+    background: var(--accent-ink);
+    color: var(--ink-inverse);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    line-height: 1.2;
+    pointer-events: none;
+  }
+
+  .lj-feed-grid :global(.lj-feed-foot) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-top: 1px solid var(--hairline-subtle);
+    min-height: 30px;
+    min-width: 0;
+  }
+
+  .lj-feed-grid :global(.lj-feed-stream-dot) {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--tile-accent, var(--accent));
+    flex-shrink: 0;
+  }
+
+  .lj-feed-grid :global(.lj-feed-tile.is-unseen .lj-feed-label::before) {
+    content: '';
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin-right: 5px;
+    vertical-align: 1px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .lj-feed-grid :global(.lj-feed-label) {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--text-xs);
+    font-weight: 550;
+    color: var(--ink-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lj-feed-grid :global(.lj-feed-age) {
+    font-size: var(--text-2xs);
+    color: var(--ink-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .lj-feed-grid :global(.lj-feed-report-link) {
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    color: var(--status-report-fg);
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 1px 5px;
+    border-radius: var(--radius-xs);
+    border: 1px solid transparent;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .lj-feed-grid :global(.lj-feed-report-link:hover) {
+    background: var(--status-report-bg);
+    border-color: var(--status-report-border);
+    text-decoration: none;
+  }
+
+  .lj-feed-empty {
+    margin: var(--space-6) 0;
+    padding: var(--space-8) var(--space-4);
+    text-align: center;
+    background: var(--bg-surface);
+    border: 1px dashed var(--hairline-strong);
+    border-radius: var(--radius-md);
+  }
+
+  .lj-feed-empty[hidden] {
+    display: none;
+  }
+
+  .lj-feed-empty-title {
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 600;
+    color: var(--ink-primary);
+  }
+
+  .lj-feed-empty-hint {
+    margin: 4px 0 0;
+    font-size: var(--text-xs);
+    color: var(--ink-muted);
+  }
+
+  .lj-feed-sentinel {
+    width: 100%;
+    height: 1px;
+  }
+
+  /* Full-resolution Lightbox */
+  .lj-feed-lightbox {
+    width: min(97vw, 1720px);
+    height: min(95vh, 1080px);
+    padding: 0;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+    color: var(--ink-primary);
+    box-shadow: var(--shadow-overlay);
+    overflow: hidden;
+  }
+
+  .lj-feed-lightbox::backdrop {
+    background: rgba(25, 25, 24, 0.62);
+    backdrop-filter: blur(4px);
+  }
+
+  .lj-feed-lightbox[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+
+  .lj-lb-topbar {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 14px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .lj-lb-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .lj-lb-stream-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline);
+    background: var(--bg-canvas);
+    color: var(--ink-secondary);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .lj-lb-stream-badge[hidden] {
+    display: none;
+  }
+
+  .lj-lb-stream-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .lj-lb-title {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: 650;
+    color: var(--ink-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  .lj-lb-age {
+    padding: 1px 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--hairline-subtle);
+    background: var(--bg-canvas);
+    color: var(--ink-muted);
+    font-size: var(--text-2xs);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .lj-lb-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .lj-lb-pos {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--ink-secondary);
+    margin-right: 4px;
+    white-space: nowrap;
+  }
+
+  .lj-lb-sep {
+    width: 1px;
+    height: 16px;
+    background: var(--hairline);
+    margin: 0 2px;
+  }
+
+  .lj-lb-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--hairline);
+    background: var(--bg-canvas);
+    color: var(--ink-primary);
+    font-size: var(--text-xs);
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+
+  .lj-lb-btn[hidden] {
+    display: none;
+  }
+
+  .lj-lb-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--hairline-strong);
+    text-decoration: none;
+  }
+
+  .lj-lb-btn--report {
+    color: var(--status-report-fg);
+    background: var(--status-report-bg);
+    border-color: var(--status-report-border);
+    font-weight: 600;
+  }
+
+  .lj-lb-btn--report:hover {
+    background: #dbeafe;
+    border-color: #93c5fd;
+    color: #1e3a8a;
+  }
+
+  .lj-lb-btn--close {
+    border-color: var(--hairline-strong);
+    color: var(--ink-secondary);
+  }
+
+  .lj-lb-stage {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-mat);
+    touch-action: none;
+    user-select: none;
+  }
+
+  .lj-lb-stage.is-zoomed {
+    cursor: grab;
+  }
+
+  .lj-lb-stage.is-zoomed.is-dragging {
+    cursor: grabbing;
+  }
+
+  .lj-lb-img {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    transform-origin: center center;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  .lj-lb-footer {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 14px;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--hairline);
+    font-size: var(--text-2xs);
+    color: var(--ink-muted);
+  }
+
+  .lj-lb-path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .lj-lb-hints {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  @media (max-width: 1080px) {
+    .lj-feed-controls {
+      top: 0;
+      margin: -14px -14px 12px;
+      padding: 8px 14px;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .lj-feed-grid.is-density-large {
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    .lj-feed-grid.is-density-grid,
+    .lj-feed-grid.is-density-dense {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .lj-lb-topbar {
+      flex-wrap: wrap;
+    }
+
+    .lj-lb-hints {
+      display: none;
+    }
+  }
+</style>

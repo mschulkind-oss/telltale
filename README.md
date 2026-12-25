@@ -43,8 +43,14 @@ Agreed on `BLENDER-7-experiment-report-journal-and-sharing`:
 │   ├── layouts/
 │   │   └── StudioLightLayout.astro
 │   ├── components/
-│   │   └── LightboxGallery.astro
+│   │   ├── ConvergenceRoundCards.astro  # Warm Paper convergence subscore bars & severity fix cards
+│   │   ├── DomainPanelSlot.astro        # Domain viewer plugin slot
+│   │   ├── LightboxGallery.astro        # Shared zoom/pan lightbox gallery
+│   │   └── LiveImageFeed.astro          # Visual-first SSE live image wall & canonical-ID lightbox
 │   └── lib/
+│       ├── convergence.ts      # Subscore bar, Markdown/inline-list prose, and severity helpers
+│       ├── feed.ts             # Isomorphic live feed diff, unseen tracking, and lightbox helpers
+│       ├── feedScanner.ts      # Project-agnostic Node.js media directory scanner for /api/feed
 │       ├── readState.ts        # Two-state unread/opened/read localStorage helper
 │       ├── liveSync.ts         # Shared SSE + /api/version poll + BroadcastChannel client
 │       ├── timestamps.ts       # Relative age & Today/Yesterday formatter

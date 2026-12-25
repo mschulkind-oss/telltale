@@ -20,6 +20,8 @@ export interface Props {
   readStorageKey?: string;
   liveSyncChannel?: string;
   enableLiveSync?: boolean;
+  /** Keep the shared SSE bus active without triggering full-page reloads (e.g. for live feeds). */
+  disableAutoReload?: boolean;
   fullViewport?: boolean;
   footerLabel?: string;
 }
@@ -43,6 +45,7 @@ const {
   readStorageKey = 'lab-journal-viewed-v1',
   liveSyncChannel = 'lab-journal-live-sync',
   enableLiveSync = true,
+  disableAutoReload = false,
   fullViewport = false,
   footerLabel = brandName,
 } = Astro.props;
@@ -55,6 +58,7 @@ const {
   data-read-storage-key={readStorageKey}
   data-live-sync-channel={liveSyncChannel}
   data-live-sync-enabled={enableLiveSync ? 'true' : 'false'}
+  data-live-sync-auto-reload={disableAutoReload ? 'false' : 'true'}
 >
   <head>
     <meta charset="utf-8" />
@@ -116,6 +120,7 @@ const {
       const rootEl = document.documentElement;
       const channelName = rootEl.dataset.liveSyncChannel || 'lab-journal-live-sync';
       const enableLiveSync = rootEl.dataset.liveSyncEnabled !== 'false';
+      const autoReload = rootEl.dataset.liveSyncAutoReload !== 'false';
 
       // 1. Live relative timestamp ticker (refreshes every 60s and on tab visibility)
       function tickTimestamps() {
@@ -136,7 +141,7 @@ const {
 
       // 3. Single shared SSE + /api/version poll + BroadcastChannel live-sync bus
       if (enableLiveSync) {
-        const liveSync = createLiveSync({ channelName });
+        const liveSync = createLiveSync({ channelName, autoReload });
         (window as Window & { __labJournalLive?: typeof liveSync.state }).__labJournalLive =
           liveSync.state;
         liveSync.start();

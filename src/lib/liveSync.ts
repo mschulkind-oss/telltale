@@ -23,6 +23,8 @@ export interface LiveSyncOptions {
   initialReconnectDelayMs?: number;
   maxReconnectDelayMs?: number;
   minCheckGapMs?: number;
+  /** When false, tracks version & emits SSE events without calling `window.location.reload()`. */
+  autoReload?: boolean;
   onReload?: () => void;
   getOpenDialog?: () => HTMLDialogElement | null;
   onEvent?: (name: string, detail?: unknown) => void;
@@ -44,6 +46,7 @@ export function createLiveSync(options: LiveSyncOptions = {}): LiveSyncControlle
   const initialReconnectDelayMs = options.initialReconnectDelayMs ?? 1500;
   const maxReconnectDelayMs = options.maxReconnectDelayMs ?? 15_000;
   const minCheckGapMs = options.minCheckGapMs ?? 1500;
+  const autoReload = options.autoReload !== false;
 
   const liveState: LiveSyncState = { state: 'connecting', version: null };
 
@@ -140,6 +143,12 @@ export function createLiveSync(options: LiveSyncOptions = {}): LiveSyncControlle
       } catch {
         // ignore
       }
+    }
+
+    if (!autoReload) {
+      initialVersion = nextVersion;
+      emit('lab-journal:version-change', { version: nextVersion });
+      return true;
     }
 
     const openDlg = getOpenDialog();

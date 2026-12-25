@@ -78,3 +78,23 @@ test('checkVersion transitions cleanly to snapshot mode on 404 static response',
     globalThis.fetch = originalFetch;
   }
 });
+
+test('autoReload: false tracks version changes and emits events without reloading', () => {
+  let reloads = 0;
+  const events: Array<{ name: string; detail: unknown }> = [];
+  const sync = createLiveSync({
+    autoReload: false,
+    onReload: () => {
+      reloads += 1;
+    },
+    onEvent: (name, detail) => events.push({ name, detail }),
+  });
+
+  assert.equal(sync.handleVersion('v1', false), false);
+  assert.equal(sync.handleVersion('v2', false), true);
+  assert.equal(reloads, 0);
+  assert.equal(sync.state.version, 'v2');
+  assert.deepEqual(events, [{ name: 'lab-journal:version-change', detail: { version: 'v2' } }]);
+
+  sync.stop();
+});
