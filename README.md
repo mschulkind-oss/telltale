@@ -14,9 +14,10 @@ Instead of maintaining a single shared registry file that causes merge conflicts
   - `moss-parchment` (`gamedev` / Shoebox): `#F4F5EE` moss parchment, `#2E6B46` forest green + `#B5842A` ochre
   - `stone-linen` (`tillr-charters`): `#F6F4F7` stone linen, `#7E2E53` plum/burgundy
   - `cool-slate` (`seatbench` starting lane): `#F4F6F9` cool slate, `#2563EB` cobalt
-- **Direct dependency, not vendored forks:** Consumers should depend on `mschulkind/lab-journal` directly (git dependency via `package.json` or git submodule) using the package `exports` map (`lab-journal/styles/studio-light.css`, `lab-journal/plugins/*`, `lab-journal/schemas/experiment.schema.json`, `lab-journal/tools/experiment_manifest.py`) rather than copying files into each repo. Put any per-repo tweaks in a tiny local CSS override instead of forking `studio-light.css`.
-- **No distracting motion:** zero hover zoom/fade on cards or thumbnails, and zero horizontal scroll strips for experiment galleries.
-- **Single live-sync channel per tab:** one shared `EventSource('/api/events')` + 10s visible `/api/version` poll + `BroadcastChannel` sync across tabs, with clean static-mode fallback when `/api/version` returns 404 or `live !== true`, and reload deferral while a `<dialog>` is open.
+- **Direct dependency, not vendored forks (the only option):** Consumers MUST depend on `mschulkind/lab-journal` directly (git dependency via `package.json` or git submodule) using the package `exports` map (`lab-journal/styles/studio-light.css`, `lab-journal/plugins/*`, `lab-journal/schemas/experiment.schema.json`, `lab-journal/tools/experiment_manifest.py`) rather than copying files into each repo. Put any per-repo tweaks in a tiny local CSS override instead of forking `studio-light.css`, and upstream any shared thumbnail, caching, feed-stability, or layout improvements directly to `mschulkind/lab-journal`.
+- **In-process thumbnails & immutable/ETag caching:** Use `createThumbMiddleware` / `createLabJournalMediaPlugin` from `lab-journal/lib/thumbServer.ts` (backed by in-process `sharp` with pnpm virtual-store discovery, `ETag`/`304`, and `immutable` caching for `?v=` URLs) and browser-safe `toThumbUrl()` from `lab-journal/lib/thumbs.ts`. Never fall back to `no-cache` on images.
+- **No distracting motion & zero backdrop blur:** zero hover zoom/fade on cards or thumbnails, zero `backdrop-filter: blur(...)` anywhere in `src/`, and zero horizontal scroll strips for experiment galleries.
+- **Zero full-page auto-reload by default:** `StudioLightLayout.astro` (`disableAutoReload = true`) and `liveSync.ts` (`autoReload = false`) keep one shared `EventSource('/api/events')` + 10s visible `/api/version` poll + `BroadcastChannel` sync across tabs and emit version/update events so pages update in place without jumping scroll position.
 - **Two-state read tracking:** `unread` → `opened` (when clicked or previewed in the lightbox) → `read` (explicit toggle or `R` shortcut), stored in `localStorage` with canonical URL keys.
 - **Per-item manifests with optional cross-repo metadata:** `tools/experiment_manifest.py` is 100% Python 3 stdlib, supports repo-configurable `streams[]`, and accepts optional cross-repo fields (`source_repo`, `seat`, `tags`, `disposition`, `provenance`, `rounds_path`).
 
@@ -51,10 +52,13 @@ Agreed on `BLENDER-7-experiment-report-journal-and-sharing`:
 │       ├── convergence.ts      # Subscore bar, Markdown/inline-list prose, and severity helpers
 │       ├── feed.ts             # Isomorphic live feed diff, unseen tracking, and lightbox helpers
 │       ├── feedScanner.ts      # Project-agnostic Node.js media directory scanner for /api/feed
+│       ├── feedStability.ts    # Atomic decode() swaps, scroll-anchor pinning, burst coalescing, DOM reuse
 │       ├── readState.ts        # Two-state unread/opened/read localStorage helper
-│       ├── liveSync.ts         # Shared SSE + /api/version poll + BroadcastChannel client
+│       ├── liveSync.ts         # Shared SSE + /api/version poll + BroadcastChannel client (zero auto-reload default)
+│       ├── thumbs.ts           # Browser-safe snapThumbWidth + toThumbUrl helpers
+│       ├── thumbServer.ts      # In-process sharp thumbnailer, ETag/304, Vite plugin & static middleware
 │       ├── timestamps.ts       # Relative age & Today/Yesterday formatter
-│       └── *.test.ts           # Node built-in test runner specs
+│       └── *.test.ts           # Node built-in test runner specs (including CI invariants)
 └── tools/
     ├── experiment_manifest.py  # Stdlib-only per-item manifest validator & scaffolder
     └── test_experiment_manifest.py
@@ -73,4 +77,4 @@ python3 -m unittest discover -s tools -p 'test_*.py' -v
 
 ## Contributing
 
-Work on feature branches and open pull requests against `main` so all three workspaces can review shared contract changes before they land.
+Trunk-based directly on `main`: pull with `git pull --rebase origin main`, run `npm test`, commit with a conventional message, and push to `origin/main` so all consumer workspaces immediately share every fix and invariant.

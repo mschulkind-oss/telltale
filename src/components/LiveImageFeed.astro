@@ -12,6 +12,7 @@
  * - Per-item unseen tracking persisted to `localStorage` with cross-tab sync
  */
 import type { FeedItem, FeedScanResult, FeedStreamMeta } from '../lib/feed';
+import { DEFAULT_THUMB_PREFIXES, toThumbUrl } from '../lib/thumbs';
 import { formatEditorialDateTime, formatRelativeAge } from '../lib/timestamps';
 
 export interface Props {
@@ -24,6 +25,7 @@ export interface Props {
   pollIntervalMs?: number;
   sseEventPrefix?: string;
   sseReasons?: string[];
+  thumbPrefixes?: string[];
   showStatusPill?: boolean;
   id?: string;
 }
@@ -38,6 +40,7 @@ const {
   pollIntervalMs = 15_000,
   sseEventPrefix = 'lab-journal',
   sseReasons = ['image', 'renders', 'report', 'waves', 'media'],
+  thumbPrefixes = [...DEFAULT_THUMB_PREFIXES],
   showStatusPill = true,
   id = 'lj-live-feed',
 } = Astro.props;
@@ -73,6 +76,7 @@ const embeddedPayload = JSON.stringify({
   pollIntervalMs,
   sseEventPrefix,
   sseReasons,
+  thumbPrefixes,
 }).replace(/</g, '\\u003c');
 ---
 
@@ -186,7 +190,7 @@ const embeddedPayload = JSON.stringify({
         const ageText = formatRelativeAge(item.mtimeMs, nowMs);
         const fullDate = formatEditorialDateTime(item.mtimeMs, nowMs);
         const isoDate = new Date(item.mtimeMs).toISOString();
-        const imgUrl = `${item.src}?v=${item.mtimeMs}`;
+        const imgUrl = toThumbUrl(item.src, 640, item.mtimeMs, thumbPrefixes);
 
         return (
           <figure
@@ -325,6 +329,17 @@ const embeddedPayload = JSON.stringify({
     type FeedItem,
     type FeedScanResult,
   } from '../lib/feed';
+  import {
+    DEFAULT_BURST_DEBOUNCE_MS,
+    DEFAULT_SCROLL_ANCHOR_THRESHOLD_PX,
+    createAtomicImageSwapper,
+    createBurstCoalescer,
+    prependNewTilesAnchored,
+    preserveScrollAnchor,
+    reconcileGridChildren,
+    type GridMutationLike,
+  } from '../lib/feedStability';
+  import { DEFAULT_THUMB_PREFIXES, toThumbUrl } from '../lib/thumbs';
   import { formatEditorialDateTime, formatRelativeAge } from '../lib/timestamps';
 
   interface StreamMeta {
@@ -344,6 +359,7 @@ const embeddedPayload = JSON.stringify({
     pollIntervalMs: number;
     sseEventPrefix: string;
     sseReasons: string[];
+    thumbPrefixes?: string[];
   }
 
   const MAX_SEEN_ENTRIES = 5000;
@@ -360,6 +376,9 @@ const embeddedPayload = JSON.stringify({
     const pollIntervalMs = boot.pollIntervalMs || 15_000;
     const ssePrefix = boot.sseEventPrefix || 'lab-journal';
     const sseReasonSet = new Set(boot.sseReasons || ['image', 'renders', 'report', 'waves', 'media']);
+    const thumbPrefixes = Array.isArray(boot.thumbPrefixes) && boot.thumbPrefixes.length > 0
+      ? boot.thumbPrefixes
+      : [...DEFAULT_THUMB_PREFIXES];
 
     const streamById = new Map<string, StreamMeta>();
     for (const s of boot.streams || []) {
@@ -486,25 +505,37 @@ const embeddedPayload = JSON.stringify({
       return out;
     }
 
-    /**
-     * Offscreen `new Image()` preload + monotonic token guard so overwritten images
-     * swap atomically with zero flash and zero race conditions.
-     */
+    const controlsEl = root.querySelector<HTMLElement>('.lj-feed-controls');
+    const imageSwapper = createAtomicImageSwapper();
+    const gridAdapter: GridMutationLike<HTMLElement> = {
+      get children() {
+        return gridEl.children as unknown as ArrayLike<HTMLElement>;
+      },
+      get firstChild() {
+        return gridEl.firstElementChild as HTMLElement | null;
+      },
+      insertBefore(node: HTMLElement, referenceNode: HTMLElement | null) {
+        return gridEl.insertBefore(node, referenceNode);
+      },
+      removeChild(node: HTMLElement) {
+        return gridEl.removeChild(node);
+      },
+      insertBatchBeforeFirst(nodes: readonly HTMLElement[]) {
+        if (nodes.length === 0) return;
+        const frag = document.createDocumentFragment();
+        for (const node of nodes) frag.appendChild(node);
+        gridEl.insertBefore(frag, gridEl.firstChild);
+      },
+    };
+
+    function getVisibleTopOffset(): number {
+      if (!controlsEl) return 0;
+      const rect = controlsEl.getBoundingClientRect();
+      return Number.isFinite(rect.bottom) && rect.bottom > 0 ? rect.bottom : 0;
+    }
+
     function swapImageAtomic(targetImg: HTMLImageElement, nextSrc: string, nextAlt: string) {
-      if (targetImg.getAttribute('src') === nextSrc) {
-        targetImg.alt = nextAlt;
-        return;
-      }
-      const token = String((Number(targetImg.dataset.swapToken || '0') || 0) + 1);
-      targetImg.dataset.swapToken = token;
-      const preloader = new Image();
-      preloader.decoding = 'async';
-      preloader.onload = () => {
-        if (targetImg.dataset.swapToken !== token) return;
-        targetImg.src = nextSrc;
-        targetImg.alt = nextAlt;
-      };
-      preloader.src = nextSrc;
+      void imageSwapper.swap(targetImg, nextSrc, nextAlt);
     }
 
     function createTileElement(item: FeedItem, isNewArrival = false): HTMLElement {
@@ -532,7 +563,7 @@ const embeddedPayload = JSON.stringify({
       btn.setAttribute('aria-label', `Inspect ${item.label}`);
 
       const img = document.createElement('img');
-      img.src = `${item.src}?v=${item.mtimeMs}`;
+      img.src = toThumbUrl(item.src, 640, item.mtimeMs, thumbPrefixes);
       img.alt = item.label;
       img.loading = 'lazy';
       img.decoding = 'async';
@@ -591,7 +622,7 @@ const embeddedPayload = JSON.stringify({
 
       const img = tile.querySelector<HTMLImageElement>('.lj-feed-open-btn img');
       if (img) {
-        swapImageAtomic(img, `${item.src}?v=${item.mtimeMs}`, item.label);
+        swapImageAtomic(img, toThumbUrl(item.src, 640, item.mtimeMs, thumbPrefixes), item.label);
       }
 
       const labelEl = tile.querySelector<HTMLElement>('.lj-feed-label');
@@ -693,12 +724,10 @@ const embeddedPayload = JSON.stringify({
     function renderFilteredGrid() {
       const filtered = getFilteredIds();
       const targetIds = filtered.slice(0, renderedLimit);
-      const frag = document.createDocumentFragment();
-      for (const id of targetIds) {
+      reconcileGridChildren(gridAdapter, targetIds, (id) => {
         const item = itemsById.get(id);
-        if (item) frag.appendChild(getOrCreateTile(item));
-      }
-      gridEl.replaceChildren(frag);
+        return item ? getOrCreateTile(item) : null;
+      });
       updateEmptyState(filtered.length);
     }
 
@@ -731,30 +760,36 @@ const embeddedPayload = JSON.stringify({
 
     function prependNewItemsCleanly(newItems: FeedItem[], showNewBadge = true) {
       if (newItems.length === 0) return;
-      const addedIds: string[] = [];
+      const sorted = [...newItems].sort((a, b) => b.mtimeMs - a.mtimeMs || a.id.localeCompare(b.id));
+      const addedItems: FeedItem[] = [];
 
-      for (const item of newItems) {
+      for (const item of sorted) {
         if (!itemsById.has(item.id)) {
           itemsById.set(item.id, item);
           orderedIds.push(item.id);
           if (showNewBadge) newArrivalIds.add(item.id);
-          addedIds.push(item.id);
+          addedItems.push(item);
         }
       }
 
-      if (addedIds.length === 0) return;
+      if (addedItems.length === 0) return;
       sortOrderedIds();
 
-      const matchingNew = newItems.filter((item) => addedIds.includes(item.id) && matchesFilter(item));
-      if (matchingNew.length > 0) {
-        const frag = document.createDocumentFragment();
-        for (const item of matchingNew) {
-          const tile = createTileElement(item, showNewBadge);
-          tileMap.set(item.id, tile);
-          frag.appendChild(tile);
-        }
-        gridEl.insertBefore(frag, gridEl.firstChild);
-        renderedLimit += matchingNew.length;
+      const { prepended } = prependNewTilesAnchored({
+        grid: gridAdapter,
+        viewport: window,
+        newItems: addedItems,
+        tileMap,
+        createTile: (item) => createTileElement(item, showNewBadge),
+        matchesFilter,
+        anchorOptions: {
+          thresholdPx: DEFAULT_SCROLL_ANCHOR_THRESHOLD_PX,
+          visibleTopOffsetPx: getVisibleTopOffset(),
+        },
+      });
+
+      if (prepended.length > 0) {
+        renderedLimit += prepended.length;
       }
 
       updateToolbarCounts();
@@ -997,8 +1032,18 @@ const embeddedPayload = JSON.stringify({
 
     function setDensity(next: string, persist = true) {
       density = next === 'large' || next === 'dense' ? next : 'grid';
-      gridEl.classList.remove('is-density-large', 'is-density-grid', 'is-density-dense');
-      gridEl.classList.add(`is-density-${density}`);
+      preserveScrollAnchor(
+        gridEl,
+        window,
+        () => {
+          gridEl.classList.remove('is-density-large', 'is-density-grid', 'is-density-dense');
+          gridEl.classList.add(`is-density-${density}`);
+        },
+        {
+          thresholdPx: DEFAULT_SCROLL_ANCHOR_THRESHOLD_PX,
+          visibleTopOffsetPx: getVisibleTopOffset(),
+        }
+      );
       densityBtns.forEach((btn) => {
         const active = btn.dataset.density === density;
         btn.classList.toggle('is-active', active);
@@ -1099,8 +1144,6 @@ const embeddedPayload = JSON.stringify({
     // ---- Shared SSE bus + visible-tab poll fallback (zero full-page reload) ----
 
     let liveMode: 'connecting' | 'live' | 'snapshot' = 'connecting';
-    let feedFetchInFlight = false;
-    let fetchDebounceTimer: number | null = null;
     let isStaticHost = false;
 
     function setLiveBadge(mode: 'connecting' | 'live' | 'snapshot') {
@@ -1120,12 +1163,12 @@ const embeddedPayload = JSON.stringify({
     }
 
     async function fetchFeedUpdates(allowNewBadge = true) {
-      if (feedFetchInFlight || isStaticHost) return;
-      feedFetchInFlight = true;
+      if (isStaticHost) return;
       try {
         const res = await fetch(apiUrl, { cache: 'no-store' });
         if (res.status === 404) {
           isStaticHost = true;
+          feedCoalescer.cancel();
           setLiveBadge('snapshot');
           return;
         }
@@ -1133,6 +1176,7 @@ const embeddedPayload = JSON.stringify({
         const data = (await res.json()) as FeedScanResult;
         if (data && data.live === false) {
           isStaticHost = true;
+          feedCoalescer.cancel();
           setLiveBadge('snapshot');
         } else if (data && data.live === true) {
           setLiveBadge('live');
@@ -1140,20 +1184,20 @@ const embeddedPayload = JSON.stringify({
         applyFeedDiff(data, allowNewBadge);
       } catch {
         // Transient offline / dev restart — retry on next SSE event or poll
-      } finally {
-        feedFetchInFlight = false;
       }
     }
 
+    const feedCoalescer = createBurstCoalescer<boolean>({
+      debounceMs: DEFAULT_BURST_DEBOUNCE_MS,
+      merge: (prev, next) => prev || next,
+      onFlush: async (allowNewBadge) => {
+        await fetchFeedUpdates(allowNewBadge);
+      },
+    });
+
     function scheduleFeedFetch(allowNewBadge = true) {
       if (isStaticHost) return;
-      if (fetchDebounceTimer !== null) {
-        window.clearTimeout(fetchDebounceTimer);
-      }
-      fetchDebounceTimer = window.setTimeout(() => {
-        fetchDebounceTimer = null;
-        void fetchFeedUpdates(allowNewBadge);
-      }, 220);
+      feedCoalescer.trigger(allowNewBadge);
     }
 
     function bindSharedSseBus() {
@@ -1213,10 +1257,7 @@ const embeddedPayload = JSON.stringify({
 
     const cleanup = () => {
       window.clearInterval(pollTimer);
-      if (fetchDebounceTimer !== null) {
-        window.clearTimeout(fetchDebounceTimer);
-        fetchDebounceTimer = null;
-      }
+      feedCoalescer.dispose();
     };
     window.addEventListener('pagehide', cleanup);
     window.addEventListener('beforeunload', cleanup);
@@ -1269,9 +1310,8 @@ const embeddedPayload = JSON.stringify({
     z-index: 30;
     margin: -20px -24px 14px;
     padding: 8px 24px;
-    background: var(--bg-topbar);
+    background: var(--bg-canvas);
     border-bottom: 1px solid var(--hairline);
-    backdrop-filter: blur(8px);
   }
 
   .lj-feed-controls-inner {
@@ -1485,6 +1525,7 @@ const embeddedPayload = JSON.stringify({
 
   .lj-feed-grid {
     display: grid;
+    overflow-anchor: none;
   }
 
   .lj-feed-grid.is-density-large {
@@ -1511,6 +1552,7 @@ const embeddedPayload = JSON.stringify({
     border: 1px solid var(--hairline-subtle);
     border-radius: var(--radius-sm);
     overflow: hidden;
+    contain: layout paint;
     transition: border-color 120ms ease;
   }
 
@@ -1527,6 +1569,7 @@ const embeddedPayload = JSON.stringify({
     background: var(--bg-mat);
     aspect-ratio: 16 / 10;
     overflow: hidden;
+    contain: layout paint;
   }
 
   .lj-feed-grid.is-density-dense :global(.lj-feed-frame) {
@@ -1679,8 +1722,7 @@ const embeddedPayload = JSON.stringify({
   }
 
   .lj-feed-lightbox::backdrop {
-    background: rgba(25, 25, 24, 0.62);
-    backdrop-filter: blur(4px);
+    background: rgba(25, 25, 24, 0.72);
   }
 
   .lj-feed-lightbox[open] {

@@ -45,7 +45,7 @@ const {
   readStorageKey = 'lab-journal-viewed-v1',
   liveSyncChannel = 'lab-journal-live-sync',
   enableLiveSync = true,
-  disableAutoReload = false,
+  disableAutoReload = true,
   fullViewport = false,
   footerLabel = brandName,
 } = Astro.props;
@@ -155,10 +155,9 @@ const {
     position: sticky;
     top: 0;
     z-index: 50;
-    background: var(--bg-topbar);
+    background: var(--bg-canvas);
     border-top: 4px solid var(--accent);
     border-bottom: 1px solid var(--hairline);
-    backdrop-filter: blur(8px);
   }
 
   .studio-topbar-inner {

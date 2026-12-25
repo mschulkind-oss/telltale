@@ -46,7 +46,7 @@ export function createLiveSync(options: LiveSyncOptions = {}): LiveSyncControlle
   const initialReconnectDelayMs = options.initialReconnectDelayMs ?? 1500;
   const maxReconnectDelayMs = options.maxReconnectDelayMs ?? 15_000;
   const minCheckGapMs = options.minCheckGapMs ?? 1500;
-  const autoReload = options.autoReload !== false;
+  const autoReload = options.autoReload === true;
 
   const liveState: LiveSyncState = { state: 'connecting', version: null };
 
