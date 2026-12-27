@@ -9,12 +9,14 @@
     "./layouts/StudioLightLayout.astro": "./src/layouts/StudioLightLayout.astro",
     "./components/*": "./src/components/*",
     "./lib/*": "./src/lib/*",
+    "./testing/*": "./src/testing/*",
     "./plugins/*": "./plugins/*",
     "./schemas/experiment.schema.json": "./schemas/experiment.schema.json",
     "./tools/experiment_manifest.py": "./tools/experiment_manifest.py"
   },
   "scripts": {
     "test:ts": "node --test src/lib/*.test.ts",
+    "test:e2e": "node --test src/testing/mobileTouchHarness.test.ts",
     "test:py": "python3 -m unittest discover -s tools -p 'test_*.py' -v",
     "test": "node --test src/lib/*.test.ts && python3 -m unittest discover -s tools -p 'test_*.py' -v"
   },

@@ -436,6 +436,46 @@ const embeddedPayload = JSON.stringify({
     let startX = 0;
     let startY = 0;
 
+    // Touch gesture state
+    type TouchMode = 'none' | 'pending' | 'swipe-x' | 'swipe-y' | 'pan' | 'pinch';
+    let touchMode: TouchMode = 'none';
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchStartTx = 0;
+    let touchStartTy = 0;
+    let touchStartTime = 0;
+    let touchLastDx = 0;
+    let touchLastDy = 0;
+    let touchMoved = false;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let pinchStartMidX = 0;
+    let pinchStartMidY = 0;
+    let pinchStartTx = 0;
+    let pinchStartTy = 0;
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+    let suppressStageClickUntil = 0;
+
+    function syncScrollLock() {
+      const hasOpen = Boolean(document.querySelector('dialog[open][data-lightbox-dialog], dialog[open][data-feed-lightbox]'));
+      document.documentElement.classList.toggle('is-lightbox-open', hasOpen);
+      document.body.classList.toggle('is-lightbox-open', hasOpen);
+    }
+
+    function applyDragFeedback(dx: number, dy: number, dragScale = 1, opacity = 1) {
+      lbImg.style.transition = 'none';
+      lbImg.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${dragScale})`;
+      lbImg.style.opacity = String(opacity);
+    }
+
+    function clearDragFeedback() {
+      lbImg.style.transition = '';
+      lbImg.style.opacity = '';
+      applyLightboxTransform();
+    }
+
     let seenMap: Record<string, number> = loadSeenMap();
 
     function loadSeenMap(): Record<string, number> {
@@ -911,6 +951,7 @@ const embeddedPayload = JSON.stringify({
       if (!item) return;
       renderLightboxForItem(item, true);
       if (!dialog.open) dialog.showModal();
+      syncScrollLock();
     }
 
     function stepLightbox(delta: number) {
@@ -936,6 +977,7 @@ const embeddedPayload = JSON.stringify({
     }
 
     lbStage.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return;
       if (e.button !== 0 || scale <= 1.01) return;
       dragging = true;
       dragPointerId = e.pointerId;
@@ -950,7 +992,7 @@ const embeddedPayload = JSON.stringify({
     });
 
     lbStage.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
+      if (e.pointerType === 'touch' || !dragging) return;
       if ((e.buttons & 1) === 0) {
         endPanDrag();
         return;
@@ -965,6 +1007,186 @@ const embeddedPayload = JSON.stringify({
     lbStage.addEventListener('lostpointercapture', endPanDrag);
     lbStage.addEventListener('contextmenu', endPanDrag);
     window.addEventListener('blur', endPanDrag);
+
+    function getTouchDist(t1: Touch, t2: Touch): number {
+      return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+    }
+
+    lbStage.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!dialog.open) return;
+        touchMoved = false;
+        touchLastDx = 0;
+        touchLastDy = 0;
+        if (e.touches.length === 2) {
+          e.preventDefault();
+          const [t1, t2] = [e.touches[0], e.touches[1]];
+          touchMode = 'pinch';
+          pinchStartDist = Math.max(10, getTouchDist(t1, t2));
+          pinchStartScale = scale;
+          pinchStartMidX = (t1.clientX + t2.clientX) / 2;
+          pinchStartMidY = (t1.clientY + t2.clientY) / 2;
+          pinchStartTx = tx;
+          pinchStartTy = ty;
+          lbImg.style.transition = 'none';
+          return;
+        }
+        if (e.touches.length === 1) {
+          const t = e.touches[0];
+          touchStartX = t.clientX;
+          touchStartY = t.clientY;
+          touchStartTx = tx;
+          touchStartTy = ty;
+          touchStartTime = Date.now();
+          touchMode = scale > 1.01 ? 'pan' : 'pending';
+        }
+      },
+      { passive: false }
+    );
+
+    lbStage.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!dialog.open || touchMode === 'none') return;
+        if (e.touches.length === 2) {
+          e.preventDefault();
+          const [t1, t2] = [e.touches[0], e.touches[1]];
+          if (touchMode !== 'pinch') {
+            touchMode = 'pinch';
+            pinchStartDist = Math.max(10, getTouchDist(t1, t2));
+            pinchStartScale = scale;
+            pinchStartMidX = (t1.clientX + t2.clientX) / 2;
+            pinchStartMidY = (t1.clientY + t2.clientY) / 2;
+            pinchStartTx = tx;
+            pinchStartTy = ty;
+          }
+          const dist = Math.max(10, getTouchDist(t1, t2));
+          const midX = (t1.clientX + t2.clientX) / 2;
+          const midY = (t1.clientY + t2.clientY) / 2;
+          scale = Math.max(1, Math.min(8, +(pinchStartScale * (dist / pinchStartDist)).toFixed(3)));
+          tx = pinchStartTx + (midX - pinchStartMidX);
+          ty = pinchStartTy + (midY - pinchStartMidY);
+          touchMoved = true;
+          lbImg.style.transition = 'none';
+          applyLightboxTransform();
+          return;
+        }
+        if (e.touches.length !== 1) return;
+        const t = e.touches[0];
+        const dx = t.clientX - touchStartX;
+        const dy = t.clientY - touchStartY;
+        touchLastDx = dx;
+        touchLastDy = dy;
+
+        if (touchMode === 'pending') {
+          if (Math.hypot(dx, dy) < 10) return;
+          if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+            touchMode = 'swipe-x';
+          } else if (dy > 0 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+            touchMode = 'swipe-y';
+          } else {
+            touchMode = 'none';
+            return;
+          }
+        }
+
+        if (touchMode === 'pan') {
+          e.preventDefault();
+          touchMoved = true;
+          tx = touchStartTx + dx;
+          ty = touchStartTy + dy;
+          lbImg.style.transition = 'none';
+          applyLightboxTransform();
+        } else if (touchMode === 'swipe-x') {
+          e.preventDefault();
+          touchMoved = true;
+          const opacity = Math.max(0.45, 1 - Math.abs(dx) / 480);
+          applyDragFeedback(dx, 0, 1, opacity);
+        } else if (touchMode === 'swipe-y') {
+          e.preventDefault();
+          touchMoved = true;
+          const clampedDy = Math.max(0, dy);
+          const dragScale = Math.max(0.84, 1 - clampedDy / 900);
+          const opacity = Math.max(0.32, 1 - clampedDy / 380);
+          applyDragFeedback(0, clampedDy, dragScale, opacity);
+        }
+      },
+      { passive: false }
+    );
+
+    function finishLightboxTouch(e: TouchEvent) {
+      if (!dialog.open) return;
+      const mode = touchMode;
+      const elapsed = Date.now() - touchStartTime;
+      const dx = touchLastDx;
+      const dy = touchLastDy;
+
+      if (mode === 'pinch') {
+        if (e.touches.length < 2) {
+          touchMode = 'none';
+          lbImg.style.transition = '';
+          if (scale <= 1.02) resetLightboxZoom();
+          else applyLightboxTransform();
+          suppressStageClickUntil = Date.now() + 300;
+        }
+        return;
+      }
+
+      if (e.touches.length > 0) return;
+      touchMode = 'none';
+
+      if (mode === 'pan') {
+        lbImg.style.transition = '';
+        if (touchMoved) suppressStageClickUntil = Date.now() + 260;
+        return;
+      }
+
+      if (mode === 'swipe-x') {
+        suppressStageClickUntil = Date.now() + 260;
+        const velocity = Math.abs(dx) / Math.max(1, elapsed);
+        if (Math.abs(dx) >= 56 || (Math.abs(dx) >= 28 && velocity > 0.35)) {
+          stepLightbox(dx > 0 ? -1 : 1);
+          clearDragFeedback();
+        } else {
+          clearDragFeedback();
+        }
+        return;
+      }
+
+      if (mode === 'swipe-y') {
+        suppressStageClickUntil = Date.now() + 260;
+        const velocity = dy / Math.max(1, elapsed);
+        if (dy >= 96 || (dy >= 48 && velocity > 0.45)) {
+          clearDragFeedback();
+          dialog.close();
+        } else {
+          clearDragFeedback();
+        }
+        return;
+      }
+
+      if (!touchMoved && elapsed < 280 && Math.hypot(dx, dy) < 12) {
+        const now = Date.now();
+        const isDoubleTap =
+          now - lastTapTime < 300 &&
+          Math.hypot(touchStartX - lastTapX, touchStartY - lastTapY) < 32;
+        if (isDoubleTap) {
+          e.preventDefault();
+          lastTapTime = 0;
+          suppressStageClickUntil = now + 300;
+          if (scale > 1.01) resetLightboxZoom();
+          else zoomLightboxBy(2.5);
+          return;
+        }
+        lastTapTime = now;
+        lastTapX = touchStartX;
+        lastTapY = touchStartY;
+      }
+    }
+
+    lbStage.addEventListener('touchend', finishLightboxTouch, { passive: false });
+    lbStage.addEventListener('touchcancel', finishLightboxTouch, { passive: false });
 
     lbStage.addEventListener(
       'wheel',
@@ -1009,12 +1231,21 @@ const embeddedPayload = JSON.stringify({
     });
 
     dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) dialog.close();
+      if (e.target === dialog) {
+        dialog.close();
+        return;
+      }
+      if (e.target === lbStage && Date.now() >= suppressStageClickUntil && scale <= 1.01) {
+        dialog.close();
+      }
     });
 
     dialog.addEventListener('close', () => {
       endPanDrag();
+      touchMode = 'none';
+      clearDragFeedback();
       activeLightboxId = null;
+      syncScrollLock();
     });
 
     gridEl.addEventListener('click', (e) => {
@@ -1712,6 +1943,7 @@ const embeddedPayload = JSON.stringify({
   .lj-feed-lightbox {
     width: min(97vw, 1720px);
     height: min(95vh, 1080px);
+    height: min(95dvh, 1080px);
     padding: 0;
     border: 1px solid var(--hairline-strong);
     border-radius: var(--radius-lg);
@@ -1719,10 +1951,12 @@ const embeddedPayload = JSON.stringify({
     color: var(--ink-primary);
     box-shadow: var(--shadow-overlay);
     overflow: hidden;
+    overscroll-behavior: contain;
   }
 
   .lj-feed-lightbox::backdrop {
     background: rgba(25, 25, 24, 0.72);
+    overscroll-behavior: contain;
   }
 
   .lj-feed-lightbox[open] {
@@ -1879,6 +2113,7 @@ const embeddedPayload = JSON.stringify({
     overflow: hidden;
     background: var(--bg-mat);
     touch-action: none;
+    overscroll-behavior: contain;
     user-select: none;
   }
 
@@ -1957,6 +2192,101 @@ const embeddedPayload = JSON.stringify({
 
     .lj-lb-hints {
       display: none;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .lj-feed-controls {
+      margin: -12px -12px 12px;
+      padding: 8px 12px;
+    }
+
+    .lj-feed-controls-inner {
+      gap: 8px;
+    }
+
+    .lj-feed-stream-pills {
+      width: 100%;
+      max-width: 100%;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      scroll-snap-type: x proximity;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+      padding: 2px 24px 2px 0;
+      -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+      mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+    }
+
+    .lj-feed-stream-pills::-webkit-scrollbar {
+      display: none;
+    }
+
+    .lj-feed-pill {
+      min-height: 44px;
+      padding: 0 14px;
+      scroll-snap-align: start;
+      flex-shrink: 0;
+      font-size: var(--text-sm);
+    }
+
+    .lj-feed-controls-right {
+      width: 100%;
+      margin-left: 0;
+      gap: 6px;
+      justify-content: flex-start;
+    }
+
+    .lj-feed-unseen-btn,
+    .lj-feed-mark-seen-btn,
+    .lj-feed-seg-btn {
+      min-height: 44px;
+      padding: 0 12px;
+      font-size: var(--text-xs);
+    }
+
+    .lj-feed-lightbox {
+      width: 100vw;
+      max-width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      max-height: 100dvh;
+      margin: 0;
+      border: 0;
+      border-radius: 0;
+    }
+
+    .lj-lb-topbar {
+      padding: calc(8px + env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) 8px max(10px, env(safe-area-inset-left, 0px));
+      gap: 8px;
+    }
+
+    .lj-lb-title-wrap {
+      flex-basis: 100%;
+    }
+
+    .lj-lb-actions {
+      width: 100%;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+      gap: 6px;
+    }
+
+    .lj-lb-sep {
+      display: none;
+    }
+
+    .lj-lb-btn {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 12px;
+      font-size: var(--text-sm);
+    }
+
+    .lj-lb-footer {
+      padding: 8px max(10px, env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
     }
   }
 </style>

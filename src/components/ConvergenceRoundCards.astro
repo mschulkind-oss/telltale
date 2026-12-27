@@ -488,6 +488,7 @@ const preparedRounds = rounds.map((entry) => {
     font-size: 13.5px;
     line-height: 1.55;
     max-width: 78ch;
+    overflow-wrap: anywhere;
   }
 
   .vc-root :global(.vc-prose p) {
@@ -717,5 +718,39 @@ const preparedRounds = rounds.map((entry) => {
     color: var(--ink-primary);
     font-size: var(--text-sm);
     line-height: 1.5;
+  }
+
+  @media (max-width: 640px) {
+    .vc-prog-card,
+    .vc-round-card {
+      padding: 12px;
+      gap: 12px;
+    }
+
+    .vc-round-link {
+      min-height: 44px;
+      min-width: 44px;
+      justify-content: center;
+      padding: 0 12px;
+    }
+
+    .vc-subscore-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .vc-fix-card {
+      padding: 10px 12px;
+      overflow-wrap: anywhere;
+    }
+
+    .vc-chips {
+      gap: 5px;
+    }
+
+    .vc-chip {
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
   }
 </style>
