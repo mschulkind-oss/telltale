@@ -9,6 +9,8 @@ interface Props {
   itemLabel?: string;
   backHref?: string;
   backLabel?: string;
+  liveIndexUrl?: string;
+  eventsUrl?: string;
 }
 
 const {
@@ -19,9 +21,11 @@ const {
   itemLabel = 'Items',
   backHref = '/house',
   backLabel = '← Back to House',
+  liveIndexUrl = '',
+  eventsUrl = '/api/events',
 } = Astro.props;
 
-const payload = JSON.stringify({ versions, index, itemLabel }).replace(/</g, '\\u003c');
+const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, eventsUrl }).replace(/</g, '\\u003c');
 ---
 
 <section class="lj-ve" data-lj-version-explorer>
@@ -76,11 +80,24 @@ const payload = JSON.stringify({ versions, index, itemLabel }).replace(/</g, '\\
   (() => {
     const dataEl = document.getElementById('lj-ve-data');
     if (!dataEl) return;
-    const { versions, index, itemLabel } = JSON.parse(dataEl.textContent || '{}');
-    if (!Array.isArray(versions) || versions.length === 0) return;
+    const init = JSON.parse(dataEl.textContent || '{}');
+    let versions: any[] = Array.isArray(init.versions) ? init.versions : [];
+    let index: any = init.index || {};
+    const itemLabel: string = init.itemLabel || 'Items';
+    const liveIndexUrl: string = init.liveIndexUrl || '';
+    const eventsUrl: string = init.eventsUrl || '/api/events';
+    if (versions.length === 0) return;
 
-    const byId = new Map(versions.map((v: any) => [v.id, v]));
-    const order: string[] = index?.order?.length ? index.order : versions.map((v: any) => v.id);
+    const byId = new Map<string, any>(versions.map((v: any) => [v.id, v]));
+    let order: string[] = index?.order?.length ? index.order : versions.map((v: any) => v.id);
+    let mediaVersion = index?.max_mtime_ms ? String(Math.round(index.max_mtime_ms)) : '';
+    let liveStatus = liveIndexUrl ? 'live' : '';
+
+    const bustUrl = (src: string) => {
+      if (!mediaVersion || !src) return src;
+      const sep = src.includes('?') ? '&' : '?';
+      return `${src}${sep}v=${encodeURIComponent(mediaVersion)}`;
+    };
 
     const prevBtn = document.getElementById('lj-ve-prev') as HTMLButtonElement;
     const nextBtn = document.getElementById('lj-ve-next') as HTMLButtonElement;
@@ -196,8 +213,8 @@ const payload = JSON.stringify({ versions, index, itemLabel }).replace(/</g, '\\
               ${renderEntries
                 .map(
                   ([slot, src]) => `
-                <figure class="lj-ve-shot" data-src="${esc(src)}" data-cap="${esc(v.label || v.id)} · ${esc(slot)}">
-                  <img src="${esc(src)}" alt="${esc(slot)}" loading="lazy" />
+                <figure class="lj-ve-shot" data-src="${esc(bustUrl(src as string))}" data-cap="${esc(v.label || v.id)} · ${esc(slot)}">
+                  <img src="${esc(bustUrl(src as string))}" alt="${esc(slot)}" loading="lazy" />
                   <figcaption><code>${esc(slot)}</code></figcaption>
                 </figure>`
                 )
@@ -315,8 +332,8 @@ const payload = JSON.stringify({ versions, index, itemLabel }).replace(/</g, '\\
                   <div class="lj-ve-pair ${changed ? 'is-changed' : ''}">
                     <div class="lj-ve-pair-head"><code>${esc(slot)}</code><span class="lj-ve-tag">${changed ? 'CHANGED' : 'SAME'}</span></div>
                     <div class="lj-ve-pair-imgs">
-                      <figure class="lj-ve-shot" data-src="${esc(fr[slot])}" data-cap="${esc(fromVer.label || fromVer.id)} · ${esc(slot)}"><img src="${esc(fr[slot])}" alt="${esc(slot)} before" loading="lazy" /><figcaption>Before</figcaption></figure>
-                      <figure class="lj-ve-shot" data-src="${esc(tr[slot])}" data-cap="${esc(toVer.label || toVer.id)} · ${esc(slot)}"><img src="${esc(tr[slot])}" alt="${esc(slot)} after" loading="lazy" /><figcaption>After</figcaption></figure>
+                      <figure class="lj-ve-shot" data-src="${esc(bustUrl(fr[slot]))}" data-cap="${esc(fromVer.label || fromVer.id)} · ${esc(slot)}"><img src="${esc(bustUrl(fr[slot]))}" alt="${esc(slot)} before" loading="lazy" /><figcaption>Before</figcaption></figure>
+                      <figure class="lj-ve-shot" data-src="${esc(bustUrl(tr[slot]))}" data-cap="${esc(toVer.label || toVer.id)} · ${esc(slot)}"><img src="${esc(bustUrl(tr[slot]))}" alt="${esc(slot)} after" loading="lazy" /><figcaption>After</figcaption></figure>
                     </div>
                   </div>`;
                 })
@@ -348,7 +365,10 @@ const payload = JSON.stringify({ versions, index, itemLabel }).replace(/</g, '\\
       tabDiff.setAttribute('aria-selected', String(mode === 'diff'));
 
       const v: any = byId.get(currentId);
-      metaEl.textContent = `${order.length} versions · #${idx + 1} of ${order.length}`;
+      const liveBadge = liveIndexUrl
+        ? ` <span class="lj-ve-live${liveStatus === 'syncing' ? ' is-syncing' : ''}" title="Auto-refreshing from ${esc(liveIndexUrl)}">● Live</span>`
+        : '';
+      metaEl.innerHTML = `${order.length} versions · #${idx + 1} of ${order.length}${liveBadge}`;
 
       const nextParams = new URLSearchParams();
       nextParams.set('v', currentId);
@@ -397,6 +417,85 @@ const payload = JSON.stringify({ versions, index, itemLabel }).replace(/</g, '\\
     });
 
     render();
+
+    if (liveIndexUrl) {
+      let polling = false;
+      let debounceTimer: number | undefined;
+      const baseDir = liveIndexUrl.slice(0, liveIndexUrl.lastIndexOf('/') + 1);
+
+      const pollLiveUpdates = async () => {
+        if (polling) return;
+        polling = true;
+        try {
+          const res = await fetch(liveIndexUrl, { cache: 'no-store' });
+          if (!res.ok) return;
+          const nextIndex = await res.json();
+          if (
+            nextIndex.generated_at === index?.generated_at &&
+            nextIndex.max_mtime_ms === index?.max_mtime_ms &&
+            nextIndex.count === index?.count
+          ) {
+            return;
+          }
+          liveStatus = 'syncing';
+          const prevLatest = order[order.length - 1];
+          const entries: any[] = Array.isArray(nextIndex.entries) ? nextIndex.entries : [];
+          const fetched = await Promise.all(
+            entries.map(async (entry) => {
+              const r = await fetch(`${baseDir}${encodeURIComponent(entry.file)}`, { cache: 'no-store' });
+              if (!r.ok) return null;
+              return await r.json();
+            })
+          );
+          const nextVersions = fetched.filter(Boolean);
+          if (!nextVersions.length) return;
+
+          byId.clear();
+          for (const nv of nextVersions) byId.set(nv.id, nv);
+          versions = nextVersions;
+          index = nextIndex;
+          order = nextIndex.order?.length ? nextIndex.order : nextVersions.map((nv: any) => nv.id);
+          mediaVersion = nextIndex.max_mtime_ms
+            ? String(Math.round(nextIndex.max_mtime_ms))
+            : String(Date.now());
+
+          const nextLatest = order[order.length - 1];
+          if (currentId === prevLatest || !byId.has(currentId)) {
+            currentId = nextLatest;
+          }
+          if (compareId && !byId.has(compareId)) compareId = '';
+
+          fillSelect(curSel, false);
+          fillSelect(cmpSel, true);
+          liveStatus = 'live';
+          render();
+        } catch {
+          liveStatus = 'live';
+        } finally {
+          polling = false;
+        }
+      };
+
+      const schedulePoll = () => {
+        if (debounceTimer) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => {
+          void pollLiveUpdates();
+        }, 300);
+      };
+
+      if (typeof EventSource !== 'undefined' && eventsUrl) {
+        try {
+          const es = new EventSource(eventsUrl);
+          es.addEventListener('update', schedulePoll);
+          es.addEventListener('message', schedulePoll);
+        } catch {
+          // Fall back to interval polling below.
+        }
+      }
+      window.setInterval(() => {
+        void pollLiveUpdates();
+      }, 5000);
+    }
   })();
 </script>
 
@@ -435,6 +534,21 @@ const payload = JSON.stringify({ versions, index, itemLabel }).replace(/</g, '\\
     font-size: 0.85rem;
     color: var(--muted, #625c55);
     font-variant-numeric: tabular-nums;
+  }
+  .lj-ve-live {
+    display: inline-block;
+    margin-left: 0.5rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    background: #e6f4ea;
+    color: #1e6b34;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  .lj-ve-live.is-syncing {
+    background: #fae4dc;
+    color: #9e3d21;
   }
   .lj-ve-controls {
     position: sticky;

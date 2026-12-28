@@ -181,3 +181,19 @@ describe('versions flat-file store', () => {
     }
   });
 });
+
+describe('VersionExplorer live updates', () => {
+  it('supports liveIndexUrl with SSE, no-store polling, and cache-busting media URLs', () => {
+    const compPath = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname),
+      '../components/VersionExplorer.astro'
+    );
+    const src = fs.readFileSync(compPath, 'utf8');
+    assert.match(src, /liveIndexUrl\?:/);
+    assert.match(src, /eventsUrl\?:/);
+    assert.match(src, /EventSource/);
+    assert.match(src, /cache:\s*['"]no-store['"]/);
+    assert.match(src, /bustUrl/);
+    assert.match(src, /lj-ve-live/);
+  });
+});
