@@ -12,7 +12,9 @@
     "./testing/*": "./src/testing/*",
     "./plugins/*": "./plugins/*",
     "./schemas/experiment.schema.json": "./schemas/experiment.schema.json",
-    "./tools/experiment_manifest.py": "./tools/experiment_manifest.py"
+    "./schemas/version.schema.json": "./schemas/version.schema.json",
+    "./tools/experiment_manifest.py": "./tools/experiment_manifest.py",
+    "./tools/version_store.py": "./tools/version_store.py"
   },
   "scripts": {
     "test:ts": "node --test src/lib/*.test.ts",

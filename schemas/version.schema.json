@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mschulkind.github.io/lab-journal/schemas/version.schema.json",
+  "title": "lab-journal.version/v1",
+  "description": "Flat-file versioned release or snapshot record shared across hardware releases (ironworks) and commit/wave snapshots (blender).",
+  "type": "object",
+  "required": ["schema", "id", "status", "created_at"],
+  "properties": {
+    "schema": {
+      "const": "lab-journal.version/v1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique version identifier (for example 'v1.5' or 'main@3637dfa0')."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["locked", "active"]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "predecessor": {
+      "type": ["string", "null"],
+      "default": null
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["release", "snapshot", "experiment"]
+    },
+    "project": {
+      "type": "string"
+    },
+    "label": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "commit": { "type": "string" },
+        "branch": { "type": "string" },
+        "wave": { "type": "string" },
+        "label": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "highlights": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "commits": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "reportHref": {
+      "type": "string"
+    },
+    "parameters": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "items": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "revision": { "type": "string" },
+          "filament": { "type": "string" },
+          "deliverable": { "type": "string" },
+          "notes": { "type": "string" },
+          "status": { "type": "string" },
+          "category": { "type": "string" },
+          "metrics": { "type": "object", "additionalProperties": true }
+        },
+        "additionalProperties": true
+      }
+    },
+    "renders": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Standardized render slot map (slot name -> relative media path or URL)."
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["title"],
+            "properties": {
+              "title": { "type": "string" },
+              "notes": { "type": "string" },
+              "render": { "type": "string" }
+            },
+            "additionalProperties": true
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,657 @@
+---
+import type { VersionRecord, VersionIndex } from '../lib/versions.ts';
+
+interface Props {
+  versions: VersionRecord[];
+  index: VersionIndex;
+  title?: string;
+  subtitle?: string;
+  itemLabel?: string;
+  backHref?: string;
+  backLabel?: string;
+}
+
+const {
+  versions,
+  index,
+  title = 'Version History',
+  subtitle = 'Step through locked snapshots and compare any two versions side by side.',
+  itemLabel = 'Items',
+  backHref = '/house',
+  backLabel = '← Back to House',
+} = Astro.props;
+
+const payload = JSON.stringify({ versions, index, itemLabel }).replace(/</g, '\\u003c');
+---
+
+<section class="lj-ve" data-lj-version-explorer>
+  <header class="lj-ve-header">
+    <div class="lj-ve-head-left">
+      <a class="lj-ve-back" href={backHref}>{backLabel}</a>
+      <h1>{title}</h1>
+      <p class="lj-ve-sub">{subtitle}</p>
+    </div>
+    <div class="lj-ve-meta" id="lj-ve-meta"></div>
+  </header>
+
+  <nav class="lj-ve-controls" aria-label="Version navigation and comparison">
+    <div class="lj-ve-stepper">
+      <button type="button" class="lj-ve-btn" id="lj-ve-prev" aria-label="Previous version">← Prev</button>
+      <label class="lj-ve-select-wrap">
+        <span>Version</span>
+        <select id="lj-ve-current" aria-label="Select version"></select>
+      </label>
+      <button type="button" class="lj-ve-btn" id="lj-ve-next" aria-label="Next version">Next →</button>
+    </div>
+
+    <div class="lj-ve-compare-wrap">
+      <label class="lj-ve-select-wrap">
+        <span>Compare with</span>
+        <select id="lj-ve-compare" aria-label="Compare with version"></select>
+      </label>
+    </div>
+
+    <div class="lj-ve-tabs" role="tablist">
+      <button type="button" role="tab" class="lj-ve-tab is-active" id="lj-ve-tab-state" data-mode="state" aria-selected="true">Full state</button>
+      <button type="button" role="tab" class="lj-ve-tab" id="lj-ve-tab-diff" data-mode="diff" aria-selected="false">Diff</button>
+    </div>
+  </nav>
+
+  <main id="lj-ve-body" class="lj-ve-body">
+    <p class="lj-ve-empty">No versions found yet.</p>
+  </main>
+
+  <div id="lj-ve-lightbox" class="lj-ve-lightbox" hidden>
+    <button type="button" class="lj-ve-lb-close" id="lj-ve-lb-close" aria-label="Close image">×</button>
+    <figure class="lj-ve-lb-fig">
+      <img id="lj-ve-lb-img" alt="" />
+      <figcaption id="lj-ve-lb-cap"></figcaption>
+    </figure>
+  </div>
+
+  <script type="application/json" id="lj-ve-data" set:html={payload}></script>
+</section>
+
+<script>
+  (() => {
+    const dataEl = document.getElementById('lj-ve-data');
+    if (!dataEl) return;
+    const { versions, index, itemLabel } = JSON.parse(dataEl.textContent || '{}');
+    if (!Array.isArray(versions) || versions.length === 0) return;
+
+    const byId = new Map(versions.map((v: any) => [v.id, v]));
+    const order: string[] = index?.order?.length ? index.order : versions.map((v: any) => v.id);
+
+    const prevBtn = document.getElementById('lj-ve-prev') as HTMLButtonElement;
+    const nextBtn = document.getElementById('lj-ve-next') as HTMLButtonElement;
+    const curSel = document.getElementById('lj-ve-current') as HTMLSelectElement;
+    const cmpSel = document.getElementById('lj-ve-compare') as HTMLSelectElement;
+    const tabState = document.getElementById('lj-ve-tab-state') as HTMLButtonElement;
+    const tabDiff = document.getElementById('lj-ve-tab-diff') as HTMLButtonElement;
+    const bodyEl = document.getElementById('lj-ve-body') as HTMLElement;
+    const metaEl = document.getElementById('lj-ve-meta') as HTMLElement;
+    const lb = document.getElementById('lj-ve-lightbox') as HTMLElement;
+    const lbImg = document.getElementById('lj-ve-lb-img') as HTMLImageElement;
+    const lbCap = document.getElementById('lj-ve-lb-cap') as HTMLElement;
+    const lbClose = document.getElementById('lj-ve-lb-close') as HTMLButtonElement;
+
+    const esc = (s: unknown) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+    const fillSelect = (sel: HTMLSelectElement, includeNone: boolean) => {
+      sel.innerHTML = '';
+      if (includeNone) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'Predecessor (default)';
+        sel.appendChild(opt);
+      }
+      for (let i = order.length - 1; i >= 0; i--) {
+        const v: any = byId.get(order[i]);
+        if (!v) continue;
+        const opt = document.createElement('option');
+        opt.value = v.id;
+        opt.textContent = `${v.label || v.id} [${v.status.toUpperCase()}]`;
+        sel.appendChild(opt);
+      }
+    };
+
+    fillSelect(curSel, false);
+    fillSelect(cmpSel, true);
+
+    const params = new URLSearchParams(window.location.search);
+    let currentId = params.get('v') && byId.has(params.get('v')!) ? params.get('v')! : order[order.length - 1];
+    let compareId = params.get('compare') && byId.has(params.get('compare')!) ? params.get('compare')! : '';
+    let mode: 'state' | 'diff' = params.get('mode') === 'diff' ? 'diff' : 'state';
+
+    const openLb = (src: string, cap: string) => {
+      lbImg.src = src;
+      lbImg.alt = cap;
+      lbCap.textContent = cap;
+      lb.hidden = false;
+    };
+    const closeLb = () => {
+      lb.hidden = true;
+      lbImg.src = '';
+    };
+    lbClose.addEventListener('click', closeLb);
+    lb.addEventListener('click', (e) => {
+      if (e.target === lb) closeLb();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !lb.hidden) closeLb();
+    });
+
+    const resolveSpan = (fromId: string, toId: string) => {
+      const fi = order.indexOf(fromId);
+      const ti = order.indexOf(toId);
+      if (fi < 0 || ti < 0 || fi === ti) {
+        return { stepCount: 0, ids: [fromId], commits: [] as string[], highlights: [] as string[] };
+      }
+      const fwd = ti > fi;
+      const slice = order.slice(fwd ? fi : ti, (fwd ? ti : fi) + 1);
+      const ids = fwd ? slice : [...slice].reverse();
+      const deltas = ids.slice(1).map((id) => byId.get(id)).filter(Boolean);
+      const commits: string[] = [];
+      const seen = new Set<string>();
+      const highlights: string[] = [];
+      for (const v of deltas) {
+        if (v.source?.commit && !seen.has(v.source.commit)) {
+          seen.add(v.source.commit);
+          commits.push(v.source.commit);
+        }
+        for (const c of v.commits || []) {
+          if (!seen.has(c)) {
+            seen.add(c);
+            commits.push(c);
+          }
+        }
+        for (const h of v.highlights || []) {
+          highlights.push(`[${v.label || v.id}] ${h}`);
+        }
+      }
+      return { stepCount: Math.abs(ti - fi), ids, commits, highlights };
+    };
+
+    const renderFullState = (v: any) => {
+      const paramsEntries = Object.entries(v.parameters || {});
+      const itemsEntries = Object.entries(v.items || {});
+      const renderEntries = Object.entries(v.renders || {});
+      const highlights: string[] = v.highlights || [];
+      const steps: any[] = v.steps || [];
+
+      const hlHtml = highlights.length
+        ? `<div class="lj-ve-card"><h2>Highlights</h2><ul>${highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>`
+        : '';
+
+      const rendersHtml = renderEntries.length
+        ? `<div class="lj-ve-card"><h2>Renders (${renderEntries.length} slots)</h2>
+            <div class="lj-ve-grid">
+              ${renderEntries
+                .map(
+                  ([slot, src]) => `
+                <figure class="lj-ve-shot" data-src="${esc(src)}" data-cap="${esc(v.label || v.id)} · ${esc(slot)}">
+                  <img src="${esc(src)}" alt="${esc(slot)}" loading="lazy" />
+                  <figcaption><code>${esc(slot)}</code></figcaption>
+                </figure>`
+                )
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+      const paramsHtml = paramsEntries.length
+        ? `<div class="lj-ve-card"><h2>Parameters (${paramsEntries.length})</h2>
+            <table class="lj-ve-table"><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody>
+              ${paramsEntries.map(([k, val]) => `<tr><td><code>${esc(k)}</code></td><td>${esc(typeof val === 'object' ? JSON.stringify(val) : val)}</td></tr>`).join('')}
+            </tbody></table>
+          </div>`
+        : '';
+
+      const itemsHtml = itemsEntries.length
+        ? `<div class="lj-ve-card"><h2>${esc(itemLabel)} (${itemsEntries.length})</h2>
+            <table class="lj-ve-table"><thead><tr><th>Name</th><th>Revision</th><th>Status</th><th>Notes</th></tr></thead><tbody>
+              ${itemsEntries
+                .map(([name, info]: [string, any]) => {
+                  const notes = [info.filament ? `filament: ${info.filament}` : '', info.deliverable ? `file: ${info.deliverable}` : '', info.notes || ''].filter(Boolean).join(' · ');
+                  return `<tr><td><code>${esc(name)}</code></td><td>${esc(info.revision || '—')}</td><td>${esc(info.status || '—')}</td><td>${esc(notes || '—')}</td></tr>`;
+                })
+                .join('')}
+            </tbody></table>
+          </div>`
+        : '';
+
+      const stepsHtml = steps.length
+        ? `<div class="lj-ve-card"><h2>Steps (${steps.length})</h2><ol>${steps
+            .map((s) => (typeof s === 'string' ? `<li>${esc(s)}</li>` : `<li><strong>${esc(s.title)}</strong>${s.notes ? ` — ${esc(s.notes)}` : ''}</li>`))
+            .join('')}</ol></div>`
+        : '';
+
+      bodyEl.innerHTML = `
+        <div class="lj-ve-summary">
+          <div class="lj-ve-badges">
+            <span class="lj-ve-badge is-${esc(v.status)}">${esc(v.status.toUpperCase())}</span>
+            ${v.source?.commit ? `<code class="lj-ve-sha">${esc(v.source.commit)}</code>` : ''}
+            <span class="lj-ve-date">${esc(v.created_at)}</span>
+          </div>
+          <h2>${esc(v.title || v.label || v.id)}</h2>
+          ${v.summary ? `<p>${esc(v.summary)}</p>` : ''}
+        </div>
+        ${hlHtml}${rendersHtml}${itemsHtml}${paramsHtml}${stepsHtml}
+      `;
+    };
+
+    const renderDiff = (toVer: any) => {
+      const fromId = compareId || toVer.predecessor || '';
+      const fromVer: any = fromId ? byId.get(fromId) : null;
+      if (!fromVer) {
+        bodyEl.innerHTML = `<div class="lj-ve-card"><p>No predecessor or comparison version selected for <code>${esc(toVer.id)}</code>. Pick a version in <strong>Compare with</strong> above.</p></div>`;
+        return;
+      }
+
+      const span = resolveSpan(fromVer.id, toVer.id);
+      const fp = fromVer.parameters || {};
+      const tp = toVer.parameters || {};
+      const pKeys = [...new Set([...Object.keys(fp), ...Object.keys(tp)])].sort();
+      const pChanges = pKeys.filter((k) => !(k in fp) || !(k in tp) || !eq(fp[k], tp[k]));
+
+      const fi = fromVer.items || {};
+      const ti = toVer.items || {};
+      const iKeys = [...new Set([...Object.keys(fi), ...Object.keys(ti)])].sort();
+      const iChanges = iKeys.filter((k) => !(k in fi) || !(k in ti) || !eq(fi[k], ti[k]));
+
+      const fr = fromVer.renders || {};
+      const tr = toVer.renders || {};
+      const rKeys = [...new Set([...Object.keys(fr), ...Object.keys(tr)])].sort();
+      const rPaired = rKeys.filter((k) => k in fr && k in tr);
+      const rAdded = rKeys.filter((k) => !(k in fr) && k in tr);
+      const rRemoved = rKeys.filter((k) => k in fr && !(k in tr));
+
+      const spanHtml = `
+        <div class="lj-ve-summary">
+          <div class="lj-ve-badges">
+            <span class="lj-ve-badge is-active">${span.stepCount} step${span.stepCount === 1 ? '' : 's'}</span>
+            <span><code>${esc(fromVer.label || fromVer.id)}</code> → <code>${esc(toVer.label || toVer.id)}</code></span>
+          </div>
+          <h2>Diff: ${esc(fromVer.label || fromVer.id)} → ${esc(toVer.label || toVer.id)}</h2>
+          <p class="lj-ve-trail">${span.ids.map((id) => `<code>${esc(id)}</code>`).join(' → ')}</p>
+          ${span.commits.length ? `<p class="lj-ve-commits"><strong>Commits (${span.commits.length}):</strong> ${span.commits.map((c) => `<code>${esc(c)}</code>`).join(' ')}</p>` : ''}
+        </div>
+      `;
+
+      const hlHtml = span.highlights.length
+        ? `<div class="lj-ve-card"><h2>Changes across ${span.stepCount} step${span.stepCount === 1 ? '' : 's'}</h2><ul>${span.highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>`
+        : '';
+
+      const pHtml = `<div class="lj-ve-card"><h2>Parameters changed (${pChanges.length})</h2>${
+        pChanges.length
+          ? `<table class="lj-ve-table"><thead><tr><th>Key</th><th>Before</th><th>After</th></tr></thead><tbody>${pChanges
+              .map((k) => `<tr><td><code>${esc(k)}</code></td><td>${k in fp ? esc(typeof fp[k] === 'object' ? JSON.stringify(fp[k]) : fp[k]) : '<em>added</em>'}</td><td>${k in tp ? esc(typeof tp[k] === 'object' ? JSON.stringify(tp[k]) : tp[k]) : '<em>removed</em>'}</td></tr>`)
+              .join('')}</tbody></table>`
+          : '<p>No parameter changes.</p>'
+      }</div>`;
+
+      const iHtml = `<div class="lj-ve-card"><h2>${esc(itemLabel)} changed (${iChanges.length})</h2>${
+        iChanges.length
+          ? `<table class="lj-ve-table"><thead><tr><th>Name</th><th>Before</th><th>After</th></tr></thead><tbody>${iChanges
+              .map((k) => `<tr><td><code>${esc(k)}</code></td><td>${k in fi ? esc(fi[k].revision || fi[k].notes || JSON.stringify(fi[k])) : '<em>added</em>'}</td><td>${k in ti ? esc(ti[k].revision || ti[k].notes || JSON.stringify(ti[k])) : '<em>removed</em>'}</td></tr>`)
+              .join('')}</tbody></table>`
+          : `<p>No ${esc(itemLabel.toLowerCase())} changes.</p>`
+      }</div>`;
+
+      const pairedHtml = rPaired.length
+        ? `<div class="lj-ve-card"><h2>Paired renders (${rPaired.length} slots)</h2>
+            <div class="lj-ve-pairs">
+              ${rPaired
+                .map((slot) => {
+                  const changed = fr[slot] !== tr[slot];
+                  return `
+                  <div class="lj-ve-pair ${changed ? 'is-changed' : ''}">
+                    <div class="lj-ve-pair-head"><code>${esc(slot)}</code><span class="lj-ve-tag">${changed ? 'CHANGED' : 'SAME'}</span></div>
+                    <div class="lj-ve-pair-imgs">
+                      <figure class="lj-ve-shot" data-src="${esc(fr[slot])}" data-cap="${esc(fromVer.label || fromVer.id)} · ${esc(slot)}"><img src="${esc(fr[slot])}" alt="${esc(slot)} before" loading="lazy" /><figcaption>Before</figcaption></figure>
+                      <figure class="lj-ve-shot" data-src="${esc(tr[slot])}" data-cap="${esc(toVer.label || toVer.id)} · ${esc(slot)}"><img src="${esc(tr[slot])}" alt="${esc(slot)} after" loading="lazy" /><figcaption>After</figcaption></figure>
+                    </div>
+                  </div>`;
+                })
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+      const extraRenders = rAdded.length || rRemoved.length
+        ? `<div class="lj-ve-card"><h2>Added / removed render slots</h2><div class="lj-ve-grid">${[
+            ...rAdded.map((slot) => `<figure class="lj-ve-shot" data-src="${esc(tr[slot])}" data-cap="ADDED · ${esc(slot)}"><img src="${esc(tr[slot])}" alt="${esc(slot)}" loading="lazy" /><figcaption><code>+${esc(slot)}</code></figcaption></figure>`),
+            ...rRemoved.map((slot) => `<figure class="lj-ve-shot" data-src="${esc(fr[slot])}" data-cap="REMOVED · ${esc(slot)}"><img src="${esc(fr[slot])}" alt="${esc(slot)}" loading="lazy" /><figcaption><code>-${esc(slot)}</code></figcaption></figure>`),
+          ].join('')}</div></div>`
+        : '';
+
+      bodyEl.innerHTML = spanHtml + hlHtml + pairedHtml + extraRenders + iHtml + pHtml;
+    };
+
+    const render = () => {
+      const idx = order.indexOf(currentId);
+      prevBtn.disabled = idx <= 0;
+      nextBtn.disabled = idx >= order.length - 1;
+      curSel.value = currentId;
+      cmpSel.value = compareId;
+
+      tabState.classList.toggle('is-active', mode === 'state');
+      tabState.setAttribute('aria-selected', String(mode === 'state'));
+      tabDiff.classList.toggle('is-active', mode === 'diff');
+      tabDiff.setAttribute('aria-selected', String(mode === 'diff'));
+
+      const v: any = byId.get(currentId);
+      metaEl.textContent = `${order.length} versions · #${idx + 1} of ${order.length}`;
+
+      const nextParams = new URLSearchParams();
+      nextParams.set('v', currentId);
+      if (compareId) nextParams.set('compare', compareId);
+      if (mode === 'diff') nextParams.set('mode', 'diff');
+      window.history.replaceState(null, '', `${window.location.pathname}?${nextParams.toString()}`);
+
+      if (mode === 'state') renderFullState(v);
+      else renderDiff(v);
+
+      bodyEl.querySelectorAll<HTMLElement>('.lj-ve-shot').forEach((fig) => {
+        fig.addEventListener('click', () => openLb(fig.dataset.src || '', fig.dataset.cap || ''));
+      });
+    };
+
+    prevBtn.addEventListener('click', () => {
+      const idx = order.indexOf(currentId);
+      if (idx > 0) {
+        currentId = order[idx - 1];
+        render();
+      }
+    });
+    nextBtn.addEventListener('click', () => {
+      const idx = order.indexOf(currentId);
+      if (idx < order.length - 1) {
+        currentId = order[idx + 1];
+        render();
+      }
+    });
+    curSel.addEventListener('change', () => {
+      currentId = curSel.value;
+      render();
+    });
+    cmpSel.addEventListener('change', () => {
+      compareId = cmpSel.value;
+      if (compareId) mode = 'diff';
+      render();
+    });
+    tabState.addEventListener('click', () => {
+      mode = 'state';
+      render();
+    });
+    tabDiff.addEventListener('click', () => {
+      mode = 'diff';
+      render();
+    });
+
+    render();
+  })();
+</script>
+
+<style>
+  .lj-ve {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 3rem;
+    color: var(--ink, #1e1c1a);
+  }
+  .lj-ve-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .lj-ve-back {
+    font-size: 0.875rem;
+    color: var(--accent, #b54a2a);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .lj-ve-header h1 {
+    margin: 0.25rem 0;
+    font-size: 1.8rem;
+    line-height: 1.15;
+  }
+  .lj-ve-sub {
+    margin: 0;
+    color: var(--muted, #625c55);
+    font-size: 0.95rem;
+  }
+  .lj-ve-meta {
+    font-size: 0.85rem;
+    color: var(--muted, #625c55);
+    font-variant-numeric: tabular-nums;
+  }
+  .lj-ve-controls {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    background: var(--paper-elev, #fffdf9);
+    border: 1px solid var(--border, #e0d9ce);
+    border-radius: 10px;
+    margin-bottom: 1.25rem;
+  }
+  .lj-ve-stepper {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .lj-ve-select-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted, #625c55);
+  }
+  .lj-ve-select-wrap select {
+    min-height: 38px;
+    padding: 0.35rem 0.6rem;
+    border-radius: 6px;
+    border: 1px solid var(--border, #d8d0c4);
+    background: #fff;
+    color: var(--ink, #1e1c1a);
+    font-size: 0.875rem;
+  }
+  .lj-ve-btn,
+  .lj-ve-tab {
+    min-height: 38px;
+    padding: 0.4rem 0.85rem;
+    border-radius: 6px;
+    border: 1px solid var(--border, #d8d0c4);
+    background: #fff;
+    color: var(--ink, #1e1c1a);
+    font-weight: 600;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .lj-ve-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .lj-ve-tabs {
+    margin-left: auto;
+    display: flex;
+    gap: 0.35rem;
+  }
+  .lj-ve-tab.is-active {
+    background: var(--accent, #b54a2a);
+    color: #fff;
+    border-color: var(--accent, #b54a2a);
+  }
+  .lj-ve-summary,
+  .lj-ve-card {
+    background: var(--paper-elev, #fffdf9);
+    border: 1px solid var(--border, #e0d9ce);
+    border-radius: 10px;
+    padding: 1rem 1.25rem;
+    margin-bottom: 1rem;
+  }
+  .lj-ve-card h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.05rem;
+  }
+  .lj-ve-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+    margin-bottom: 0.35rem;
+  }
+  .lj-ve-badge {
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 0.72rem;
+    letter-spacing: 0.03em;
+  }
+  .lj-ve-badge.is-locked {
+    background: #e6ebe4;
+    color: #2f4f32;
+  }
+  .lj-ve-badge.is-active {
+    background: #fae4dc;
+    color: #9e3d21;
+  }
+  .lj-ve-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 0.75rem;
+  }
+  .lj-ve-shot {
+    margin: 0;
+    cursor: zoom-in;
+    border: 1px solid var(--border, #e5dfd5);
+    border-radius: 8px;
+    overflow: hidden;
+    background: #f5f2ec;
+  }
+  .lj-ve-shot img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+  }
+  .lj-ve-shot figcaption {
+    padding: 0.35rem 0.55rem;
+    font-size: 0.78rem;
+    color: var(--muted, #57524b);
+  }
+  .lj-ve-pairs {
+    display: grid;
+    gap: 1rem;
+  }
+  .lj-ve-pair {
+    padding: 0.75rem;
+    border-radius: 8px;
+    border: 1px solid var(--border, #e5dfd5);
+    background: #faf8f4;
+  }
+  .lj-ve-pair.is-changed {
+    border-color: #d98264;
+  }
+  .lj-ve-pair-head {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 0.5rem;
+    font-size: 0.85rem;
+  }
+  .lj-ve-tag {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--accent, #b54a2a);
+  }
+  .lj-ve-pair-imgs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+  .lj-ve-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+  }
+  .lj-ve-table th,
+  .lj-ve-table td {
+    text-align: left;
+    padding: 0.45rem 0.5rem;
+    border-bottom: 1px solid var(--border, #eae4da);
+    vertical-align: top;
+  }
+  .lj-ve-trail,
+  .lj-ve-commits {
+    font-size: 0.82rem;
+    color: var(--muted, #57524b);
+    word-break: break-word;
+  }
+  .lj-ve-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background: rgba(15, 13, 12, 0.88);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+  }
+  .lj-ve-lightbox[hidden] {
+    display: none;
+  }
+  .lj-ve-lb-fig {
+    margin: 0;
+    max-width: 92vw;
+    max-height: 90vh;
+    text-align: center;
+    color: #f6f3ee;
+  }
+  .lj-ve-lb-fig img {
+    max-width: 92vw;
+    max-height: 82vh;
+    border-radius: 8px;
+  }
+  .lj-ve-lb-close {
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    border: none;
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font-size: 1.6rem;
+    cursor: pointer;
+  }
+  @media (max-width: 720px) {
+    .lj-ve-tabs {
+      margin-left: 0;
+      width: 100%;
+    }
+    .lj-ve-tab {
+      flex: 1;
+    }
+    .lj-ve-pair-imgs {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
