@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mschulkind.github.io/lab-journal/schemas/iteration.schema.json",
+  "title": "lab-journal.iteration/v1",
+  "description": "Immutable flat-file iteration node for DAG/fork tracking across audible, visual, and multi-round refinement loops.",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "chain_id",
+    "parent_id",
+    "created_at",
+    "status",
+    "summary"
+  ],
+  "properties": {
+    "schema": {
+      "const": "lab-journal.iteration/v1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable unique iteration node ID (matches <id>.json)."
+    },
+    "chain_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "description": "Logical iteration stream/DAG identifier (e.g. 'piano-rescue')."
+    },
+    "parent_id": {
+      "type": ["string", "null"],
+      "description": "Parent iteration node ID, or null for root nodes. Multiple nodes sharing a parent_id form a fork."
+    },
+    "fork_label": {
+      "type": ["string", "null"],
+      "description": "Optional branch/fork label (e.g. 'felt-curve-soft', 'duplex-low')."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["passed", "iterated", "converged", "blocked", "superseded", "owner_pinned"]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workflow": {
+      "type": ["string", "null"]
+    },
+    "tillr_item_id": {
+      "type": ["string", "null"]
+    },
+    "commit": {
+      "type": ["string", "null"]
+    },
+    "hypothesis": {
+      "type": ["string", "null"]
+    },
+    "what_changed": {
+      "type": ["string", "null"]
+    },
+    "preflight": {
+      "type": ["object", "null"],
+      "properties": {
+        "overall": { "type": "string" },
+        "deck_card": { "type": ["string", "null"] },
+        "metrics": { "type": "array" }
+      },
+      "additionalProperties": true
+    },
+    "judge": {
+      "type": ["object", "null"],
+      "properties": {
+        "verdict": { "type": "string" },
+        "media_proof": {
+          "type": "object",
+          "properties": {
+            "verified": { "type": "boolean" },
+            "method": { "type": "string" },
+            "clips": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "sha256", "role"],
+                "properties": {
+                  "path": { "type": "string" },
+                  "sha256": { "type": "string" },
+                  "role": { "type": "string" }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "literal_observations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["anchor", "note"],
+            "properties": {
+              "anchor": { "type": "string" },
+              "note": { "type": "string" }
+            },
+            "additionalProperties": true
+          }
+        },
+        "defects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["severity", "anchor", "description"],
+            "properties": {
+              "severity": { "type": "string" },
+              "anchor": { "type": "string" },
+              "description": { "type": "string" }
+            },
+            "additionalProperties": true
+          }
+        },
+        "next_hypothesis": { "type": ["string", "null"] },
+        "owner_ready": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string" },
+          "value": { "type": "string" },
+          "reference": { "type": "string" },
+          "delta": { "type": "string" },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "audio_decks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "clips"],
+        "properties": {
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "gain_note": { "type": "string" },
+          "clips": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "label", "src"],
+              "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "src": { "type": "string" },
+                "gain_mode": { "type": "string" },
+                "metric": { "type": "string" }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": true
+}

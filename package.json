@@ -14,8 +14,10 @@
     "./schemas/experiment.schema.json": "./schemas/experiment.schema.json",
     "./schemas/version.schema.json": "./schemas/version.schema.json",
     "./schemas/asset.schema.json": "./schemas/asset.schema.json",
+    "./schemas/iteration.schema.json": "./schemas/iteration.schema.json",
     "./tools/experiment_manifest.py": "./tools/experiment_manifest.py",
-    "./tools/version_store.py": "./tools/version_store.py"
+    "./tools/version_store.py": "./tools/version_store.py",
+    "./tools/iteration_store.py": "./tools/iteration_store.py"
   },
   "scripts": {
     "test:ts": "node --test src/lib/*.test.ts",

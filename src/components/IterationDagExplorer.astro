@@ -1,0 +1,64 @@
+---
+import { renderIterationDagHtml, type IterationRecord } from '../lib/iterationDag';
+
+interface Props {
+  records: IterationRecord[];
+  chainId?: string;
+}
+
+const { records, chainId } = Astro.props;
+const html = renderIterationDagHtml(records, chainId);
+---
+
+<div class="lj-iter-dag-root" set:html={html} />
+
+<style is:global>
+  .lj-iter-dag {
+    border: 1px solid var(--border, #d8d4c8);
+    border-radius: 12px;
+    padding: 1rem;
+    background: var(--surface, #fff);
+  }
+  .lj-iter-dag-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .lj-dag-canvas-wrap {
+    overflow-x: auto;
+    padding-bottom: 0.5rem;
+  }
+  .lj-dag-edge {
+    stroke: var(--muted, #8a8578);
+    stroke-width: 2;
+  }
+  .lj-dag-edge--fork {
+    stroke: var(--accent, #6d28d9);
+    stroke-dasharray: 5 3;
+  }
+  .lj-dag-node rect {
+    fill: var(--surface-alt, #f6f4ef);
+    stroke: var(--border, #d8d4c8);
+    stroke-width: 1.5;
+  }
+  .lj-dag-node--passed rect,
+  .lj-dag-node--converged rect,
+  .lj-dag-node--owner_pinned rect {
+    stroke: #15803d;
+  }
+  .lj-dag-node--blocked rect {
+    stroke: #b91c1c;
+  }
+  .lj-dag-node-title {
+    font-size: 12px;
+    font-weight: 600;
+    fill: var(--ink, #1f2328);
+  }
+  .lj-dag-node-meta,
+  .lj-dag-node-sub {
+    font-size: 11px;
+    fill: var(--muted, #57606a);
+  }
+</style>
