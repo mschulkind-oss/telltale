@@ -1,0 +1,452 @@
+---
+import ContextCard from './ContextCard.astro';
+import {
+  HEALTH_VALUES,
+  selectSteeringView,
+  type AssetIndex,
+} from '../lib/assets.ts';
+
+interface Props {
+  index: AssetIndex;
+  title?: string;
+  subtitle?: string;
+  feedHref?: string;
+  liveIndexUrl?: string;
+  eventsUrl?: string;
+  watchedDir?: string;
+  stageOrder?: readonly string[];
+}
+
+const {
+  index,
+  title = 'Steering mode',
+  subtitle = 'Stream, stage, and health matrix. Click any row for context and a copyable ID.',
+  feedHref = '/feed',
+  liveIndexUrl = '',
+  eventsUrl = '/api/events',
+  watchedDir = 'assets/',
+  stageOrder = ['coded', 'rendered', 'judged', 'published', 'unknown'],
+} = Astro.props;
+
+const view = selectSteeringView(index, { stageOrder });
+const dialogId = 'lj-steering-context-card';
+const payload = JSON.stringify({
+  index,
+  liveIndexUrl,
+  eventsUrl,
+  watchedDir,
+  stageOrder: [...stageOrder],
+  dialogId,
+}).replace(/</g, '\\u003c');
+---
+
+<section class="lj-sv" data-lj-steering-view>
+  <header class="lj-sv-header">
+    <div>
+      <a class="lj-sv-back" href={feedHref}>← Back to Feed</a>
+      <h1>{title}</h1>
+      <p class="lj-sv-sub">{subtitle}</p>
+    </div>
+    <div class="lj-sv-meta">
+      {liveIndexUrl && <span class="lj-sv-live" id="lj-sv-live">● Live</span>}
+      <span id="lj-sv-total">{view.totalAssets} assets</span>
+    </div>
+  </header>
+
+  <div class="lj-sv-filters" role="group" aria-label="Filter by health">
+    <button type="button" class="lj-sv-chip is-active" data-health-filter="all">
+      All <span id="lj-sv-cnt-all">{view.totalAssets}</span>
+    </button>
+    {HEALTH_VALUES.map((h) => (
+      <button type="button" class={`lj-sv-chip lj-sv-chip--${h}`} data-health-filter={h}>
+        {h} <span id={`lj-sv-cnt-${h}`}>{view.healthCounts[h]}</span>
+      </button>
+    ))}
+  </div>
+
+  <div class="lj-sv-matrix" id="lj-sv-matrix">
+    {view.streams.length === 0 ? (
+      <p class="lj-sv-empty">
+        No asset records found in <code>{watchedDir}</code>.
+      </p>
+    ) : (
+      view.streams.map((stream) => (
+        <section class="lj-sv-stream" data-stream={stream.stream}>
+          <header class="lj-sv-stream-head">
+            <h2>{stream.stream}</h2>
+            <span class="lj-sv-stream-stats">
+              {stream.count} total · {stream.attentionCount} needing attention
+            </span>
+          </header>
+          <div class="lj-sv-stages">
+            {stream.stages.map((bucket) => (
+              <div class="lj-sv-stage">
+                <div class="lj-sv-stage-head">
+                  <strong>{bucket.stage}</strong>
+                  <span>{bucket.count}</span>
+                </div>
+                <table class="lj-sv-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Health</th>
+                      <th>Summary</th>
+                      <th>Next</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bucket.items.map((item) => (
+                      <tr class="lj-sv-row" data-asset-id={item.id} data-health={item.health}>
+                        <td><code>{item.id}</code></td>
+                        <td>
+                          <span class={`lj-sv-badge lj-sv-health--${item.health}`}>{item.health}</span>
+                        </td>
+                        <td>{item.summary}</td>
+                        <td class="lj-sv-next">{item.next ? <code>{item.next}</code> : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))
+    )}
+  </div>
+
+  <ContextCard dialogId={dialogId} />
+  <script type="application/json" id="lj-sv-data" set:html={payload}></script>
+</section>
+
+<script>
+  (() => {
+    const dataEl = document.getElementById('lj-sv-data');
+    if (!dataEl) return;
+    const init = JSON.parse(dataEl.textContent || '{}');
+    let index: any = init.index || { items: [], health_counts: {} };
+    const liveIndexUrl: string = init.liveIndexUrl || '';
+    const eventsUrl: string = init.eventsUrl || '/api/events';
+    const watchedDir: string = init.watchedDir || 'assets/';
+    const stageOrder: string[] = init.stageOrder || [];
+    const dialogId: string = init.dialogId || 'lj-steering-context-card';
+
+    const matrixEl = document.getElementById('lj-sv-matrix') as HTMLElement | null;
+    const totalEl = document.getElementById('lj-sv-total') as HTMLElement | null;
+    const liveEl = document.getElementById('lj-sv-live') as HTMLElement | null;
+
+    let activeHealth = 'all';
+    let mediaVersion = index?.max_mtime_ms ? String(Math.round(index.max_mtime_ms)) : '';
+    const byId = new Map<string, any>();
+
+    const bustUrl = (src: string) => {
+      if (!mediaVersion || !src) return src;
+      const sep = src.includes('?') ? '&' : '?';
+      return `${src}${sep}v=${encodeURIComponent(mediaVersion)}`;
+    };
+
+    const esc = (s: unknown) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const rebuildMap = () => {
+      byId.clear();
+      for (const it of index.items || []) byId.set(it.id, it);
+    };
+
+    const bindRows = () => {
+      if (!matrixEl) return;
+      matrixEl.querySelectorAll<HTMLElement>('[data-asset-id]').forEach((row) => {
+        row.addEventListener('click', () => {
+          const entry = byId.get(row.dataset.assetId || '');
+          const opener = (window as any).__ljOpenContextCard?.[dialogId];
+          if (entry && typeof opener === 'function') opener(entry, bustUrl);
+        });
+      });
+    };
+
+    const render = () => {
+      rebuildMap();
+      const items: any[] = index.items || [];
+      if (totalEl) totalEl.textContent = `${items.length} assets`;
+      const counts: Record<string, number> = { ok: 0, warning: 0, failed: 0, stale: 0, blocked: 0 };
+      for (const it of items) counts[it.health] = (counts[it.health] || 0) + 1;
+      const allCnt = document.getElementById('lj-sv-cnt-all');
+      if (allCnt) allCnt.textContent = String(items.length);
+      for (const h of Object.keys(counts)) {
+        const el = document.getElementById(`lj-sv-cnt-${h}`);
+        if (el) el.textContent = String(counts[h]);
+      }
+
+      if (!matrixEl) return;
+      const filtered = activeHealth === 'all' ? items : items.filter((it) => it.health === activeHealth);
+      if (!filtered.length) {
+        matrixEl.innerHTML = `<p class="lj-sv-empty">No matching asset records in <code>${esc(watchedDir)}</code>.</p>`;
+        return;
+      }
+
+      const stageRank = new Map<string, number>();
+      stageOrder.forEach((s, i) => stageRank.set(s, i));
+      const streamMap = new Map<string, Map<string, any[]>>();
+      for (const it of filtered) {
+        if (!streamMap.has(it.stream)) streamMap.set(it.stream, new Map());
+        const stMap = streamMap.get(it.stream)!;
+        const bucket = it.stage_bucket || it.stage;
+        if (!stMap.has(bucket)) stMap.set(bucket, []);
+        stMap.get(bucket)!.push(it);
+      }
+
+      matrixEl.innerHTML = [...streamMap.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([stream, stMap]) => {
+          const allInStream = [...stMap.values()].flat();
+          const attention = allInStream.filter((x) => x.health !== 'ok').length;
+          const stagesHtml = [...stMap.entries()]
+            .sort((a, b) => {
+              const ra = stageRank.has(a[0]) ? stageRank.get(a[0])! : 999;
+              const rb = stageRank.has(b[0]) ? stageRank.get(b[0])! : 999;
+              return ra !== rb ? ra - rb : a[0].localeCompare(b[0]);
+            })
+            .map(([stage, list]) => {
+              const rowsHtml = list
+                .map(
+                  (it) => `<tr class="lj-sv-row" data-asset-id="${esc(it.id)}" data-health="${esc(it.health)}">
+                    <td><code>${esc(it.id)}</code></td>
+                    <td><span class="lj-sv-badge lj-sv-health--${esc(it.health)}">${esc(it.health)}</span></td>
+                    <td>${esc(it.summary)}</td>
+                    <td class="lj-sv-next">${it.next ? `<code>${esc(it.next)}</code>` : '—'}</td>
+                  </tr>`
+                )
+                .join('');
+              return `<div class="lj-sv-stage">
+                <div class="lj-sv-stage-head"><strong>${esc(stage)}</strong><span>${list.length}</span></div>
+                <table class="lj-sv-table">
+                  <thead><tr><th>ID</th><th>Health</th><th>Summary</th><th>Next</th></tr></thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
+              </div>`;
+            })
+            .join('');
+          return `<section class="lj-sv-stream" data-stream="${esc(stream)}">
+            <header class="lj-sv-stream-head">
+              <h2>${esc(stream)}</h2>
+              <span class="lj-sv-stream-stats">${allInStream.length} total · ${attention} needing attention</span>
+            </header>
+            <div class="lj-sv-stages">${stagesHtml}</div>
+          </section>`;
+        })
+        .join('');
+      bindRows();
+    };
+
+    document.querySelectorAll<HTMLButtonElement>('[data-health-filter]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        activeHealth = chip.dataset.healthFilter || 'all';
+        document.querySelectorAll('[data-health-filter]').forEach((c) => c.classList.remove('is-active'));
+        chip.classList.add('is-active');
+        render();
+      });
+    });
+
+    rebuildMap();
+    bindRows();
+
+    if (liveIndexUrl) {
+      let polling = false;
+      let debounceTimer: number | undefined;
+      const pollLiveUpdates = async () => {
+        if (polling) return;
+        polling = true;
+        try {
+          const res = await fetch(liveIndexUrl, { cache: 'no-store' });
+          if (!res.ok) return;
+          const nextIndex = await res.json();
+          if (
+            nextIndex.generated_at === index?.generated_at &&
+            nextIndex.max_mtime_ms === index?.max_mtime_ms &&
+            nextIndex.count === index?.count
+          ) {
+            return;
+          }
+          if (liveEl) liveEl.textContent = '● Syncing';
+          index = nextIndex;
+          mediaVersion = nextIndex.max_mtime_ms
+            ? String(Math.round(nextIndex.max_mtime_ms))
+            : String(Date.now());
+          render();
+          if (liveEl) liveEl.textContent = '● Live';
+        } catch {
+          if (liveEl) liveEl.textContent = '● Live';
+        } finally {
+          polling = false;
+        }
+      };
+
+      const schedulePoll = () => {
+        if (debounceTimer) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => void pollLiveUpdates(), 300);
+      };
+
+      if (typeof EventSource !== 'undefined' && eventsUrl) {
+        try {
+          const es = new EventSource(eventsUrl);
+          es.addEventListener('update', schedulePoll);
+          es.addEventListener('message', schedulePoll);
+        } catch {
+          // Fall back to 5s polling below.
+        }
+      }
+      window.setInterval(() => void pollLiveUpdates(), 5000);
+    }
+  })();
+</script>
+
+<style is:global>
+  .lj-sv {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 3rem;
+    color: var(--ink, #1e1c1a);
+  }
+  .lj-sv-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .lj-sv-back {
+    font-size: 0.875rem;
+    color: var(--accent, #b54a2a);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .lj-sv-header h1 {
+    margin: 0.25rem 0;
+    font-size: 1.8rem;
+  }
+  .lj-sv-sub {
+    margin: 0;
+    color: var(--muted, #625c55);
+    font-size: 0.95rem;
+  }
+  .lj-sv-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.85rem;
+    color: var(--muted, #625c55);
+    font-variant-numeric: tabular-nums;
+  }
+  .lj-sv-live {
+    color: #166534;
+    font-weight: 600;
+  }
+  .lj-sv-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 1rem;
+  }
+  .lj-sv-chip {
+    min-height: 44px;
+    padding: 0 0.85rem;
+    border-radius: 999px;
+    border: 1px solid rgba(30, 28, 26, 0.16);
+    background: var(--surface, #fffdf9);
+    color: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .lj-sv-chip.is-active {
+    background: var(--ink, #1e1c1a);
+    color: #fff;
+    border-color: var(--ink, #1e1c1a);
+  }
+  .lj-sv-stream {
+    margin-bottom: 1.25rem;
+    border: 1px solid rgba(30, 28, 26, 0.12);
+    border-radius: 12px;
+    background: var(--surface, #fffdf9);
+    overflow: hidden;
+  }
+  .lj-sv-stream-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    background: rgba(30, 28, 26, 0.04);
+    border-bottom: 1px solid rgba(30, 28, 26, 0.08);
+  }
+  .lj-sv-stream-head h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .lj-sv-stream-stats {
+    font-size: 0.82rem;
+    color: var(--muted, #625c55);
+  }
+  .lj-sv-stage {
+    padding: 0.75rem 1rem 0.9rem;
+    border-top: 1px solid rgba(30, 28, 26, 0.06);
+  }
+  .lj-sv-stage-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.84rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted, #625c55);
+    margin-bottom: 0.45rem;
+  }
+  .lj-sv-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+  }
+  .lj-sv-table th,
+  .lj-sv-table td {
+    text-align: left;
+    padding: 0.45rem 0.5rem;
+    border-bottom: 1px solid rgba(30, 28, 26, 0.07);
+    vertical-align: top;
+  }
+  .lj-sv-row {
+    cursor: pointer;
+  }
+  .lj-sv-row:hover {
+    background: rgba(181, 74, 42, 0.06);
+  }
+  .lj-sv-badge {
+    display: inline-block;
+    padding: 0.14rem 0.48rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  .lj-sv-health--ok { background: #dcfce7; color: #166534; }
+  .lj-sv-health--warning { background: #fef3c7; color: #92400e; }
+  .lj-sv-health--failed { background: #fee2e2; color: #991b1b; }
+  .lj-sv-health--stale { background: #e0e7ff; color: #3730a3; }
+  .lj-sv-health--blocked { background: #f3e8ff; color: #6b21a8; }
+  .lj-sv-next {
+    color: var(--muted, #625c55);
+    font-size: 0.8rem;
+  }
+  .lj-sv-empty {
+    padding: 2rem;
+    border-radius: 12px;
+    border: 1px dashed rgba(30, 28, 26, 0.2);
+    color: var(--muted, #625c55);
+  }
+</style>

@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mschulkind.github.io/lab-journal/schemas/asset.schema.json",
+  "title": "lab-journal.asset/v1",
+  "description": "Language-agnostic flat-JSON asset record describing a single buildable item, its lifecycle stage, health, and artifact paths.",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "stream",
+    "stage",
+    "health",
+    "summary",
+    "updated_at"
+  ],
+  "properties": {
+    "schema": {
+      "const": "lab-journal.asset/v1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+      "description": "Stable, copyable kebab-case slug unique within the repository."
+    },
+    "stream": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Pipeline track tag (e.g. 'real-house/go', 'real-house/python', 'modules/go', 'volume-knob/cad')."
+    },
+    "stage": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Current stage from the project-configured Stage Pipeline."
+    },
+    "health": {
+      "type": "string",
+      "enum": ["ok", "warning", "failed", "stale", "blocked"],
+      "description": "Shared health enum used uniformly by Feed and Steering mode."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 220,
+      "description": "One- to two-line plain-language memory refresh explaining why the viewer is looking at this item."
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 timestamp of the last atomic write."
+    },
+    "next": {
+      "type": "string",
+      "description": "Plain-language next action or build target."
+    },
+    "version": {
+      "type": "string",
+      "description": "Optional link to a lab-journal.version/v1 snapshot ID."
+    },
+    "visuals": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["path", "label"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "compare_with": { "type": "string" }
+        },
+        "additionalProperties": true
+      },
+      "description": "Slot map for previews and side-by-side comparison pairs."
+    },
+    "deliverables": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["path", "label"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string" }
+        },
+        "additionalProperties": true
+      },
+      "description": "Keyed downloadable or build output artifacts."
+    },
+    "checks": {
+      "type": "object",
+      "required": ["errors", "warnings"],
+      "properties": {
+        "errors": { "type": "integer", "minimum": 0 },
+        "warnings": { "type": "integer", "minimum": 0 },
+        "report_path": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "tags": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "additionalProperties": true
+}

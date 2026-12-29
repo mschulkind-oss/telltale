@@ -1,0 +1,413 @@
+---
+import ContextCard from './ContextCard.astro';
+import {
+  DEFAULT_FINISHED_STAGES,
+  selectFeedView,
+  type AssetIndex,
+} from '../lib/assets.ts';
+
+interface Props {
+  index: AssetIndex;
+  title?: string;
+  subtitle?: string;
+  steeringHref?: string;
+  liveIndexUrl?: string;
+  eventsUrl?: string;
+  watchedDir?: string;
+  finishedStages?: readonly string[];
+  limit?: number;
+}
+
+const {
+  index,
+  title = 'Feed',
+  subtitle = 'Fresh finished visuals sorted newest first. Click any card for context and a copyable ID.',
+  steeringHref = '/steering',
+  liveIndexUrl = '',
+  eventsUrl = '/api/events',
+  watchedDir = 'assets/',
+  finishedStages = DEFAULT_FINISHED_STAGES,
+  limit,
+} = Astro.props;
+
+const view = selectFeedView(index, { finishedStages, limit });
+const dialogId = 'lj-feed-context-card';
+const payload = JSON.stringify({
+  index,
+  steeringHref,
+  liveIndexUrl,
+  eventsUrl,
+  watchedDir,
+  finishedStages: [...finishedStages],
+  limit: typeof limit === 'number' ? limit : null,
+  dialogId,
+}).replace(/</g, '\\u003c');
+---
+
+<section class="lj-fv" data-lj-feed-view>
+  <header class="lj-fv-header">
+    <div>
+      <h1>{title}</h1>
+      <p class="lj-fv-sub">{subtitle}</p>
+    </div>
+    <div class="lj-fv-meta">
+      {liveIndexUrl && <span class="lj-fv-live" id="lj-fv-live">● Live</span>}
+      <span id="lj-fv-count">{view.items.length} finished</span>
+    </div>
+  </header>
+
+  {view.failureCount > 0 && (
+    <a class="lj-fv-alert" id="lj-fv-alert" href={steeringHref}>
+      <span id="lj-fv-alert-text">
+        {view.failureCount} failed {view.failureCount === 1 ? 'item' : 'items'} — open Steering mode →
+      </span>
+    </a>
+  )}
+  {view.failureCount === 0 && (
+    <a class="lj-fv-alert" id="lj-fv-alert" href={steeringHref} hidden>
+      <span id="lj-fv-alert-text"></span>
+    </a>
+  )}
+
+  <div class="lj-fv-grid" id="lj-fv-grid">
+    {view.items.length === 0 ? (
+      <p class="lj-fv-empty">
+        No finished visuals yet in <code>{watchedDir}</code>.
+      </p>
+    ) : (
+      view.items.map((item) => (
+        <button
+          type="button"
+          class="lj-fv-card"
+          data-asset-id={item.id}
+          aria-label={`Open context card for ${item.id}`}
+        >
+          <div class="lj-fv-media">
+            <img
+              src={item.primary_visual.path}
+              alt={item.primary_visual.label}
+              loading="lazy"
+              decoding="async"
+            />
+            {item.health === 'warning' && (
+              <span class="lj-fv-pill lj-fv-pill--warning">warning</span>
+            )}
+            <span class="lj-fv-stream">{item.stream}</span>
+          </div>
+          <div class="lj-fv-body">
+            <div class="lj-fv-id">{item.id}</div>
+            <p class="lj-fv-summary">{item.summary}</p>
+          </div>
+        </button>
+      ))
+    )}
+  </div>
+
+  <ContextCard dialogId={dialogId} />
+  <script type="application/json" id="lj-fv-data" set:html={payload}></script>
+</section>
+
+<script>
+  (() => {
+    const dataEl = document.getElementById('lj-fv-data');
+    if (!dataEl) return;
+    const init = JSON.parse(dataEl.textContent || '{}');
+    let index: any = init.index || { items: [], failure_count: 0 };
+    const steeringHref: string = init.steeringHref || '/steering';
+    const liveIndexUrl: string = init.liveIndexUrl || '';
+    const eventsUrl: string = init.eventsUrl || '/api/events';
+    const watchedDir: string = init.watchedDir || 'assets/';
+    const finishedStages = new Set<string>(init.finishedStages || []);
+    const limit: number | null = typeof init.limit === 'number' ? init.limit : null;
+    const dialogId: string = init.dialogId || 'lj-feed-context-card';
+
+    const gridEl = document.getElementById('lj-fv-grid') as HTMLElement | null;
+    const countEl = document.getElementById('lj-fv-count') as HTMLElement | null;
+    const alertEl = document.getElementById('lj-fv-alert') as HTMLAnchorElement | null;
+    const alertTextEl = document.getElementById('lj-fv-alert-text') as HTMLElement | null;
+    const liveEl = document.getElementById('lj-fv-live') as HTMLElement | null;
+
+    let mediaVersion = index?.max_mtime_ms ? String(Math.round(index.max_mtime_ms)) : '';
+    const byId = new Map<string, any>();
+
+    const bustUrl = (src: string) => {
+      if (!mediaVersion || !src) return src;
+      const sep = src.includes('?') ? '&' : '?';
+      return `${src}${sep}v=${encodeURIComponent(mediaVersion)}`;
+    };
+
+    const esc = (s: unknown) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const rebuildMap = () => {
+      byId.clear();
+      for (const it of index.items || []) byId.set(it.id, it);
+    };
+
+    const selectItems = () => {
+      const out: any[] = [];
+      for (const it of index.items || []) {
+        if (!finishedStages.has(it.stage)) continue;
+        if (it.health !== 'ok' && it.health !== 'warning') continue;
+        const vis = it.visuals || {};
+        const slots = Object.keys(vis);
+        if (!slots.length) continue;
+        const primary = vis[slots[0]];
+        if (!primary || !primary.path) continue;
+        out.push({ entry: it, primary });
+      }
+      out.sort((a, b) => {
+        const td = String(b.entry.updated_at).localeCompare(String(a.entry.updated_at));
+        return td !== 0 ? td : String(a.entry.id).localeCompare(String(b.entry.id));
+      });
+      return limit !== null && limit >= 0 ? out.slice(0, limit) : out;
+    };
+
+    const bindClicks = () => {
+      if (!gridEl) return;
+      gridEl.querySelectorAll<HTMLElement>('[data-asset-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.assetId || '';
+          const entry = byId.get(id);
+          const opener = (window as any).__ljOpenContextCard?.[dialogId];
+          if (entry && typeof opener === 'function') opener(entry, bustUrl);
+        });
+      });
+    };
+
+    const render = () => {
+      rebuildMap();
+      const items = selectItems();
+      if (countEl) countEl.textContent = `${items.length} finished`;
+      const failures = Number(index.failure_count || 0);
+      if (alertEl && alertTextEl) {
+        alertEl.href = steeringHref;
+        if (failures > 0) {
+          alertEl.hidden = false;
+          alertTextEl.textContent = `${failures} failed ${failures === 1 ? 'item' : 'items'} — open Steering mode →`;
+        } else {
+          alertEl.hidden = true;
+        }
+      }
+      if (!gridEl) return;
+      if (!items.length) {
+        gridEl.innerHTML = `<p class="lj-fv-empty">No finished visuals yet in <code>${esc(watchedDir)}</code>.</p>`;
+        return;
+      }
+      gridEl.innerHTML = items
+        .map(({ entry, primary }) => {
+          const src = bustUrl(primary.path);
+          return `<button type="button" class="lj-fv-card" data-asset-id="${esc(entry.id)}" aria-label="Open context card for ${esc(entry.id)}">
+            <div class="lj-fv-media">
+              <img src="${esc(src)}" alt="${esc(primary.label || entry.id)}" loading="lazy" decoding="async" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" />
+              <div class="lj-fv-missing" hidden>Missing file: <code>${esc(primary.path)}</code></div>
+              ${entry.health === 'warning' ? '<span class="lj-fv-pill lj-fv-pill--warning">warning</span>' : ''}
+              <span class="lj-fv-stream">${esc(entry.stream)}</span>
+            </div>
+            <div class="lj-fv-body">
+              <div class="lj-fv-id">${esc(entry.id)}</div>
+              <p class="lj-fv-summary">${esc(entry.summary)}</p>
+            </div>
+          </button>`;
+        })
+        .join('');
+      bindClicks();
+    };
+
+    rebuildMap();
+    bindClicks();
+
+    if (liveIndexUrl) {
+      let polling = false;
+      let debounceTimer: number | undefined;
+      const pollLiveUpdates = async () => {
+        if (polling) return;
+        polling = true;
+        try {
+          const res = await fetch(liveIndexUrl, { cache: 'no-store' });
+          if (!res.ok) return;
+          const nextIndex = await res.json();
+          if (
+            nextIndex.generated_at === index?.generated_at &&
+            nextIndex.max_mtime_ms === index?.max_mtime_ms &&
+            nextIndex.count === index?.count
+          ) {
+            return;
+          }
+          if (liveEl) liveEl.textContent = '● Syncing';
+          index = nextIndex;
+          mediaVersion = nextIndex.max_mtime_ms
+            ? String(Math.round(nextIndex.max_mtime_ms))
+            : String(Date.now());
+          render();
+          if (liveEl) liveEl.textContent = '● Live';
+        } catch {
+          if (liveEl) liveEl.textContent = '● Live';
+        } finally {
+          polling = false;
+        }
+      };
+
+      const schedulePoll = () => {
+        if (debounceTimer) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => void pollLiveUpdates(), 300);
+      };
+
+      if (typeof EventSource !== 'undefined' && eventsUrl) {
+        try {
+          const es = new EventSource(eventsUrl);
+          es.addEventListener('update', schedulePoll);
+          es.addEventListener('message', schedulePoll);
+        } catch {
+          // Fall back to 5s polling below.
+        }
+      }
+      window.setInterval(() => void pollLiveUpdates(), 5000);
+    }
+  })();
+</script>
+
+<style is:global>
+  .lj-fv {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 3rem;
+    color: var(--ink, #1e1c1a);
+  }
+  .lj-fv-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .lj-fv-header h1 {
+    margin: 0 0 0.25rem;
+    font-size: 1.8rem;
+  }
+  .lj-fv-sub {
+    margin: 0;
+    color: var(--muted, #625c55);
+    font-size: 0.95rem;
+  }
+  .lj-fv-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.85rem;
+    color: var(--muted, #625c55);
+    font-variant-numeric: tabular-nums;
+  }
+  .lj-fv-live {
+    color: #166534;
+    font-weight: 600;
+  }
+  .lj-fv-alert {
+    display: inline-flex;
+    align-items: center;
+    margin-bottom: 1rem;
+    padding: 0.45rem 0.85rem;
+    border-radius: 999px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #991b1b;
+    font-size: 0.86rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .lj-fv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 1rem;
+  }
+  .lj-fv-card {
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+    padding: 0;
+    border-radius: 12px;
+    border: 1px solid rgba(30, 28, 26, 0.12);
+    background: var(--surface, #fffdf9);
+    color: inherit;
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform 120ms ease, border-color 120ms ease;
+  }
+  .lj-fv-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(181, 74, 42, 0.45);
+  }
+  .lj-fv-media {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    background: #ece7df;
+    overflow: hidden;
+  }
+  .lj-fv-media img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .lj-fv-missing {
+    padding: 1rem;
+    font-size: 0.8rem;
+    color: #991b1b;
+  }
+  .lj-fv-stream {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    padding: 0.16rem 0.45rem;
+    border-radius: 6px;
+    background: rgba(20, 18, 16, 0.72);
+    color: #fff;
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+  .lj-fv-pill {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    padding: 0.16rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  .lj-fv-pill--warning {
+    background: #fef3c7;
+    color: #92400e;
+  }
+  .lj-fv-body {
+    padding: 0.7rem 0.85rem 0.85rem;
+  }
+  .lj-fv-id {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.82rem;
+    font-weight: 700;
+    margin-bottom: 0.25rem;
+  }
+  .lj-fv-summary {
+    margin: 0;
+    font-size: 0.84rem;
+    line-height: 1.4;
+    color: var(--muted, #625c55);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .lj-fv-empty {
+    grid-column: 1 / -1;
+    padding: 2rem;
+    border-radius: 12px;
+    border: 1px dashed rgba(30, 28, 26, 0.2);
+    color: var(--muted, #625c55);
+  }
+</style>

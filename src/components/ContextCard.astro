@@ -1,0 +1,429 @@
+---
+interface Props {
+  dialogId?: string;
+}
+
+const { dialogId = 'lj-cc-dialog' } = Astro.props;
+---
+
+<dialog id={dialogId} class="lj-cc-dialog" aria-labelledby={`${dialogId}-title`}>
+  <div class="lj-cc-panel">
+    <header class="lj-cc-head">
+      <div class="lj-cc-head-left">
+        <div class="lj-cc-badges">
+          <span class="lj-cc-badge lj-cc-badge--stream" data-cc-stream></span>
+          <span class="lj-cc-badge lj-cc-badge--stage" data-cc-stage></span>
+          <span class="lj-cc-badge lj-cc-badge--health" data-cc-health></span>
+        </div>
+        <h2 id={`${dialogId}-title`} class="lj-cc-title" data-cc-id></h2>
+      </div>
+      <div class="lj-cc-head-actions">
+        <button type="button" class="lj-cc-copy" data-cc-copy aria-label="Copy asset ID">
+          Copy ID
+        </button>
+        <button type="button" class="lj-cc-close" data-cc-close aria-label="Close context card">×</button>
+      </div>
+    </header>
+
+    <p class="lj-cc-summary" data-cc-summary></p>
+
+    <div class="lj-cc-error" data-cc-error hidden></div>
+
+    <dl class="lj-cc-meta">
+      <div>
+        <dt>Updated</dt>
+        <dd data-cc-updated></dd>
+      </div>
+      <div data-cc-next-wrap hidden>
+        <dt>Next</dt>
+        <dd><code data-cc-next></code></dd>
+      </div>
+      <div data-cc-version-wrap hidden>
+        <dt>Version</dt>
+        <dd><code data-cc-version></code></dd>
+      </div>
+      <div data-cc-checks-wrap hidden>
+        <dt>Checks</dt>
+        <dd data-cc-checks></dd>
+      </div>
+    </dl>
+
+    <div class="lj-cc-section" data-cc-visuals-wrap hidden>
+      <h3>Visuals</h3>
+      <div class="lj-cc-visuals" data-cc-visuals></div>
+    </div>
+
+    <div class="lj-cc-section" data-cc-deliverables-wrap hidden>
+      <h3>Deliverables</h3>
+      <ul class="lj-cc-deliverables" data-cc-deliverables></ul>
+    </div>
+
+    <div class="lj-cc-tags" data-cc-tags></div>
+  </div>
+</dialog>
+
+<script is:inline define:vars={{ dialogId }}>
+  (() => {
+    const dlg = document.getElementById(dialogId);
+    if (!dlg) return;
+
+    const esc = (s) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const closeBtn = dlg.querySelector('[data-cc-close]');
+    const copyBtn = dlg.querySelector('[data-cc-copy]');
+    let currentId = '';
+
+    closeBtn?.addEventListener('click', () => dlg.close());
+    dlg.addEventListener('click', (e) => {
+      if (e.target === dlg) dlg.close();
+    });
+
+    copyBtn?.addEventListener('click', async () => {
+      if (!currentId) return;
+      try {
+        await navigator.clipboard.writeText(currentId);
+        copyBtn.textContent = 'Copied!';
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = currentId;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        copyBtn.textContent = 'Copied!';
+      }
+      window.setTimeout(() => {
+        copyBtn.textContent = 'Copy ID';
+      }, 1500);
+    });
+
+    const openCard = (item, bustFn) => {
+      if (!item) return;
+      currentId = String(item.id || '');
+      const setText = (sel, val) => {
+        const el = dlg.querySelector(sel);
+        if (el) el.textContent = String(val ?? '');
+      };
+      setText('[data-cc-id]', currentId);
+      setText('[data-cc-stream]', item.stream || '');
+      setText('[data-cc-stage]', item.stage_bucket && item.stage_bucket !== item.stage ? `${item.stage} (unknown)` : item.stage || '');
+      const healthEl = dlg.querySelector('[data-cc-health]');
+      if (healthEl) {
+        const h = item.health || 'ok';
+        healthEl.textContent = h;
+        healthEl.className = `lj-cc-badge lj-cc-badge--health lj-cc-health--${h}`;
+      }
+      setText('[data-cc-summary]', item.summary || '');
+      setText('[data-cc-updated]', item.updated_at || '');
+
+      const errEl = dlg.querySelector('[data-cc-error]');
+      if (errEl) {
+        if (item.error) {
+          errEl.textContent = item.error;
+          errEl.hidden = false;
+        } else {
+          errEl.hidden = true;
+        }
+      }
+
+      const nextWrap = dlg.querySelector('[data-cc-next-wrap]');
+      if (nextWrap) {
+        nextWrap.hidden = !item.next;
+        if (item.next) setText('[data-cc-next]', item.next);
+      }
+
+      const verWrap = dlg.querySelector('[data-cc-version-wrap]');
+      if (verWrap) {
+        verWrap.hidden = !item.version;
+        if (item.version) setText('[data-cc-version]', item.version);
+      }
+
+      const chkWrap = dlg.querySelector('[data-cc-checks-wrap]');
+      if (chkWrap) {
+        if (item.checks) {
+          chkWrap.hidden = false;
+          const parts = [`${item.checks.errors ?? 0} errors`, `${item.checks.warnings ?? 0} warnings`];
+          const chkEl = dlg.querySelector('[data-cc-checks]');
+          if (chkEl) {
+            chkEl.innerHTML = item.checks.report_path
+              ? `${esc(parts.join(' · '))} · <a href="${esc(item.checks.report_path)}" target="_blank" rel="noopener">Report ↗</a>`
+              : esc(parts.join(' · '));
+          }
+        } else {
+          chkWrap.hidden = true;
+        }
+      }
+
+      const visWrap = dlg.querySelector('[data-cc-visuals-wrap]');
+      const visEl = dlg.querySelector('[data-cc-visuals]');
+      const visEntries = Object.entries(item.visuals || {});
+      if (visWrap && visEl) {
+        if (visEntries.length > 0) {
+          visWrap.hidden = false;
+          visEl.innerHTML = visEntries
+            .map(([slot, v]) => {
+              const src = typeof bustFn === 'function' ? bustFn(v.path) : v.path;
+              const cmpHtml = v.compare_with
+                ? `<div class="lj-cc-visual-cmp">
+                    <span class="lj-cc-slot-tag">Compare</span>
+                    <img src="${esc(typeof bustFn === 'function' ? bustFn(v.compare_with) : v.compare_with)}" alt="Compare ${esc(v.label || slot)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" />
+                    <div class="lj-cc-missing" hidden>Missing file: <code>${esc(v.compare_with)}</code></div>
+                  </div>`
+                : '';
+              return `<figure class="lj-cc-visual-card">
+                <div class="lj-cc-visual-pair${v.compare_with ? ' has-compare' : ''}">
+                  <div class="lj-cc-visual-main">
+                    <span class="lj-cc-slot-tag">${esc(slot)}</span>
+                    <img src="${esc(src)}" alt="${esc(v.label || slot)}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.hidden=false;" />
+                    <div class="lj-cc-missing" hidden>Missing file: <code>${esc(v.path)}</code></div>
+                  </div>
+                  ${cmpHtml}
+                </div>
+                <figcaption>${esc(v.label || slot)}</figcaption>
+              </figure>`;
+            })
+            .join('');
+        } else {
+          visWrap.hidden = true;
+          visEl.innerHTML = '';
+        }
+      }
+
+      const delWrap = dlg.querySelector('[data-cc-deliverables-wrap]');
+      const delEl = dlg.querySelector('[data-cc-deliverables]');
+      const delEntries = Object.entries(item.deliverables || {});
+      if (delWrap && delEl) {
+        if (delEntries.length > 0) {
+          delWrap.hidden = false;
+          delEl.innerHTML = delEntries
+            .map(([key, d]) => {
+              const kind = d.kind ? ` <span class="lj-cc-del-kind">${esc(d.kind)}</span>` : '';
+              return `<li><a href="${esc(d.path)}" target="_blank" rel="noopener"><code>${esc(key)}</code> — ${esc(d.label)}</a>${kind}</li>`;
+            })
+            .join('');
+        } else {
+          delWrap.hidden = true;
+          delEl.innerHTML = '';
+        }
+      }
+
+      const tagsEl = dlg.querySelector('[data-cc-tags]');
+      if (tagsEl) {
+        const tags = Array.isArray(item.tags) ? item.tags : [];
+        tagsEl.innerHTML = tags.map((t) => `<span class="lj-cc-tag">${esc(t)}</span>`).join('');
+      }
+
+      if (typeof dlg.showModal === 'function') dlg.showModal();
+      else dlg.setAttribute('open', 'open');
+    };
+
+    window.__ljOpenContextCard = window.__ljOpenContextCard || {};
+    window.__ljOpenContextCard[dialogId] = openCard;
+  })();
+</script>
+
+<style is:global>
+  .lj-cc-dialog {
+    width: min(860px, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    border: 1px solid rgba(30, 28, 26, 0.16);
+    border-radius: 14px;
+    padding: 0;
+    background: var(--surface, #fffdf9);
+    color: var(--ink, #1e1c1a);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
+  }
+  .lj-cc-dialog::backdrop {
+    background: rgba(20, 18, 16, 0.62);
+  }
+  .lj-cc-panel {
+    padding: 1.25rem 1.4rem 1.4rem;
+    overflow-y: auto;
+    max-height: calc(100dvh - 2rem);
+  }
+  .lj-cc-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem;
+  }
+  .lj-cc-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.45rem;
+  }
+  .lj-cc-badge {
+    display: inline-block;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    background: rgba(30, 28, 26, 0.08);
+  }
+  .lj-cc-health--ok { background: #dcfce7; color: #166534; }
+  .lj-cc-health--warning { background: #fef3c7; color: #92400e; }
+  .lj-cc-health--failed { background: #fee2e2; color: #991b1b; }
+  .lj-cc-health--stale { background: #e0e7ff; color: #3730a3; }
+  .lj-cc-health--blocked { background: #f3e8ff; color: #6b21a8; }
+  .lj-cc-title {
+    margin: 0;
+    font-size: 1.25rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    word-break: break-word;
+  }
+  .lj-cc-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+  }
+  .lj-cc-copy {
+    min-height: 44px;
+    padding: 0 0.85rem;
+    border-radius: 8px;
+    border: 1px solid rgba(30, 28, 26, 0.22);
+    background: var(--accent, #b54a2a);
+    color: #fff;
+    font-weight: 600;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .lj-cc-close {
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 8px;
+    border: 1px solid rgba(30, 28, 26, 0.16);
+    background: transparent;
+    color: inherit;
+    font-size: 1.4rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .lj-cc-summary {
+    margin: 0.85rem 0 1rem;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+  .lj-cc-error {
+    margin: 0 0 1rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 8px;
+    background: #fee2e2;
+    color: #991b1b;
+    font-size: 0.88rem;
+  }
+  .lj-cc-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.65rem 1rem;
+    margin: 0 0 1.1rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: 10px;
+    background: rgba(30, 28, 26, 0.04);
+    font-size: 0.86rem;
+  }
+  .lj-cc-meta dt {
+    font-weight: 700;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted, #625c55);
+    margin-bottom: 0.15rem;
+  }
+  .lj-cc-meta dd {
+    margin: 0;
+    word-break: break-word;
+  }
+  .lj-cc-section h3 {
+    margin: 0.85rem 0 0.5rem;
+    font-size: 0.88rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted, #625c55);
+  }
+  .lj-cc-visuals {
+    display: grid;
+    gap: 0.85rem;
+  }
+  .lj-cc-visual-card {
+    margin: 0;
+    border: 1px solid rgba(30, 28, 26, 0.12);
+    border-radius: 10px;
+    overflow: hidden;
+    background: #f5f2ed;
+  }
+  .lj-cc-visual-pair {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .lj-cc-visual-pair.has-compare {
+    grid-template-columns: 1fr 1fr;
+  }
+  .lj-cc-visual-main,
+  .lj-cc-visual-cmp {
+    position: relative;
+    min-height: 120px;
+    background: #ece7df;
+  }
+  .lj-cc-visual-pair img {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+  .lj-cc-slot-tag {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    padding: 0.15rem 0.45rem;
+    border-radius: 6px;
+    background: rgba(20, 18, 16, 0.72);
+    color: #fff;
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+  .lj-cc-missing {
+    padding: 1.5rem 0.9rem;
+    font-size: 0.82rem;
+    color: #991b1b;
+    word-break: break-all;
+  }
+  .lj-cc-visual-card figcaption {
+    padding: 0.45rem 0.7rem;
+    font-size: 0.82rem;
+    background: var(--surface, #fffdf9);
+  }
+  .lj-cc-deliverables {
+    margin: 0;
+    padding-left: 1.1rem;
+    font-size: 0.88rem;
+  }
+  .lj-cc-deliverables li {
+    margin: 0.25rem 0;
+  }
+  .lj-cc-del-kind {
+    font-size: 0.74rem;
+    color: var(--muted, #625c55);
+  }
+  .lj-cc-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 1rem;
+  }
+  .lj-cc-tag {
+    font-size: 0.75rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid rgba(30, 28, 26, 0.14);
+    color: var(--muted, #625c55);
+  }
+</style>
