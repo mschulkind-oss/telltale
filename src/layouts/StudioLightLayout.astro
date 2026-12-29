@@ -115,12 +115,16 @@ const {
 
     <script>
       import { createLiveSync } from '../lib/liveSync';
+      import { installRoutePerfObserver } from '../lib/routePerf';
       import { formatJournalTimestamp, type TimestampFormat } from '../lib/timestamps';
 
       const rootEl = document.documentElement;
       const channelName = rootEl.dataset.liveSyncChannel || 'lab-journal-live-sync';
       const enableLiveSync = rootEl.dataset.liveSyncEnabled !== 'false';
       const autoReload = rootEl.dataset.liveSyncAutoReload !== 'false';
+
+      // 0. Route performance observer (Web Vitals, long tasks, slowest resources)
+      installRoutePerfObserver({ beaconUrl: '/api/perf/client', logToConsole: true });
 
       // 1. Live relative timestamp ticker (refreshes every 60s and on tab visibility)
       function tickTimestamps() {
