@@ -1,5 +1,6 @@
 ---
 import type { VersionRecord, VersionIndex } from '../lib/versions.ts';
+import LightboxGallery from './LightboxGallery.astro';
 
 interface Props {
   versions: VersionRecord[];
@@ -9,6 +10,7 @@ interface Props {
   itemLabel?: string;
   backHref?: string;
   backLabel?: string;
+  basePath?: string;
   liveIndexUrl?: string;
   eventsUrl?: string;
 }
@@ -21,11 +23,12 @@ const {
   itemLabel = 'Items',
   backHref = '/house',
   backLabel = '← Back to House',
+  basePath = '',
   liveIndexUrl = '',
   eventsUrl = '/api/events',
 } = Astro.props;
 
-const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, eventsUrl }).replace(/</g, '\\u003c');
+const payload = JSON.stringify({ versions, index, itemLabel, basePath, liveIndexUrl, eventsUrl }).replace(/</g, '\\u003c');
 ---
 
 <section class="lj-ve" data-lj-version-explorer>
@@ -61,22 +64,18 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
     </div>
   </nav>
 
-  <main id="lj-ve-body" class="lj-ve-body">
+  <div id="lj-ve-body" class="lj-ve-body">
     <p class="lj-ve-empty">No versions found yet.</p>
-  </main>
-
-  <div id="lj-ve-lightbox" class="lj-ve-lightbox" hidden>
-    <button type="button" class="lj-ve-lb-close" id="lj-ve-lb-close" aria-label="Close image">×</button>
-    <figure class="lj-ve-lb-fig">
-      <img id="lj-ve-lb-img" alt="" />
-      <figcaption id="lj-ve-lb-cap"></figcaption>
-    </figure>
   </div>
+
+  <LightboxGallery id="lj-ve-gallery" mode="shared" />
 
   <script type="application/json" id="lj-ve-data" set:html={payload}></script>
 </section>
 
 <script>
+  import { buildVersionUrl, parseVersionRoute } from '../lib/versionRouting';
+
   (() => {
     const dataEl = document.getElementById('lj-ve-data');
     if (!dataEl) return;
@@ -86,6 +85,7 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
       : [];
     let index: any = init.index || {};
     const itemLabel: string = init.itemLabel || 'Items';
+    const basePath: string = init.basePath || '';
     const liveIndexUrl: string = init.liveIndexUrl || '';
     const eventsUrl: string = init.eventsUrl || '/api/events';
 
@@ -115,10 +115,6 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
     const tabDiff = document.getElementById('lj-ve-tab-diff') as HTMLButtonElement;
     const bodyEl = document.getElementById('lj-ve-body') as HTMLElement;
     const metaEl = document.getElementById('lj-ve-meta') as HTMLElement;
-    const lb = document.getElementById('lj-ve-lightbox') as HTMLElement;
-    const lbImg = document.getElementById('lj-ve-lb-img') as HTMLImageElement;
-    const lbCap = document.getElementById('lj-ve-lb-cap') as HTMLElement;
-    const lbClose = document.getElementById('lj-ve-lb-close') as HTMLButtonElement;
 
     const esc = (s: unknown) =>
       String(s ?? '')
@@ -161,30 +157,15 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
     fillSelect(curSel, false);
     fillSelect(cmpSel, true);
 
-    const params = new URLSearchParams(window.location.search);
-    const paramV = params.get('v');
-    const paramCmp = params.get('compare');
-    let currentId = paramV && byId.has(paramV) ? paramV : order[order.length - 1] || '';
-    let compareId = paramCmp && byId.has(paramCmp) ? paramCmp : '';
-    let mode: 'state' | 'diff' = params.get('mode') === 'diff' ? 'diff' : 'state';
-
-    const openLb = (src: string, cap: string) => {
-      lbImg.src = src;
-      lbImg.alt = cap;
-      lbCap.textContent = cap;
-      lb.hidden = false;
-    };
-    const closeLb = () => {
-      lb.hidden = true;
-      lbImg.src = '';
-    };
-    lbClose.addEventListener('click', closeLb);
-    lb.addEventListener('click', (e) => {
-      if (e.target === lb) closeLb();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !lb.hidden) closeLb();
-    });
+    const parsedRoute = parseVersionRoute(
+      window.location.pathname,
+      window.location.search,
+      basePath,
+      byId
+    );
+    let currentId = parsedRoute.currentId || order[order.length - 1] || '';
+    let compareId = parsedRoute.compareId;
+    let mode: 'state' | 'diff' = parsedRoute.mode;
 
     const resolveSpan = (fromId: string, toId: string) => {
       const fi = order.indexOf(fromId);
@@ -232,13 +213,30 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
         ? `<div class="lj-ve-card"><h2>Renders (${renderEntries.length} slots)</h2>
             <div class="lj-ve-grid">
               ${renderEntries
-                .map(
-                  ([slot, src]) => `
-                <figure class="lj-ve-shot" data-src="${esc(bustUrl(src as string))}" data-cap="${esc(v.label || v.id)} · ${esc(slot)}">
-                  <img src="${esc(bustUrl(src as string))}" alt="${esc(slot)}" loading="lazy" />
+                .map(([slot, src]) => {
+                  const url = bustUrl(src as string);
+                  const pretty = formatSlot(slot);
+                  const label = v.label || v.id;
+                  return `
+                <figure class="lj-ve-shot">
+                  <button
+                    type="button"
+                    class="lj-ve-shot-trigger"
+                    data-lb-trigger
+                    data-lb-gallery="lj-ve-gallery"
+                    data-src="${esc(url)}"
+                    data-alt="${esc(pretty)}"
+                    data-caption="${esc(label)} · ${esc(pretty)}"
+                    data-context="${esc(label)}"
+                    data-meta="${esc(slot)}"
+                    data-timestamp="${esc(v.created_at || '')}"
+                    aria-label="Open ${esc(pretty)} in lightbox"
+                  >
+                    <img src="${esc(url)}" alt="${esc(pretty)}" loading="lazy" />
+                  </button>
                   <figcaption><code>${esc(slot)}</code></figcaption>
-                </figure>`
-                )
+                </figure>`;
+                })
                 .join('')}
             </div>
           </div>`
@@ -354,6 +352,8 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
                 .map((slot) => {
                   const changed = fr[slot] !== tr[slot];
                   const pretty = formatSlot(slot);
+                  const beforeUrl = bustUrl(fr[slot]);
+                  const afterUrl = bustUrl(tr[slot]);
                   return `
                   <div class="lj-ve-pair ${changed ? 'is-changed' : ''}">
                     <div class="lj-ve-pair-head">
@@ -361,8 +361,18 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
                       <span class="lj-ve-tag ${changed ? 'is-changed' : 'is-same'}">${changed ? 'Changed' : 'Unchanged'}</span>
                     </div>
                     <div class="lj-ve-pair-imgs">
-                      <figure class="lj-ve-shot" data-src="${esc(bustUrl(fr[slot]))}" data-cap="Before · ${esc(fromLabel)} · ${esc(pretty)}"><img src="${esc(bustUrl(fr[slot]))}" alt="${esc(pretty)} before" loading="lazy" /><figcaption><strong>Before</strong> · ${esc(fromLabel)}</figcaption></figure>
-                      <figure class="lj-ve-shot" data-src="${esc(bustUrl(tr[slot]))}" data-cap="After · ${esc(toLabel)} · ${esc(pretty)}"><img src="${esc(bustUrl(tr[slot]))}" alt="${esc(pretty)} after" loading="lazy" /><figcaption><strong>After</strong> · ${esc(toLabel)}</figcaption></figure>
+                      <figure class="lj-ve-shot">
+                        <button type="button" class="lj-ve-shot-trigger" data-lb-trigger data-lb-gallery="lj-ve-gallery" data-src="${esc(beforeUrl)}" data-alt="${esc(pretty)} before" data-caption="Before · ${esc(fromLabel)} · ${esc(pretty)}" data-context="${esc(fromLabel)} → ${esc(toLabel)}" data-group="${esc(slot)}" data-group-label="${esc(pretty)}" data-meta="${esc(slot)} · Before">
+                          <img src="${esc(beforeUrl)}" alt="${esc(pretty)} before" loading="lazy" />
+                        </button>
+                        <figcaption><strong>Before</strong> · ${esc(fromLabel)}</figcaption>
+                      </figure>
+                      <figure class="lj-ve-shot">
+                        <button type="button" class="lj-ve-shot-trigger" data-lb-trigger data-lb-gallery="lj-ve-gallery" data-src="${esc(afterUrl)}" data-alt="${esc(pretty)} after" data-caption="After · ${esc(toLabel)} · ${esc(pretty)}" data-context="${esc(fromLabel)} → ${esc(toLabel)}" data-group="${esc(slot)}" data-group-label="${esc(pretty)}" data-meta="${esc(slot)} · After">
+                          <img src="${esc(afterUrl)}" alt="${esc(pretty)} after" loading="lazy" />
+                        </button>
+                        <figcaption><strong>After</strong> · ${esc(toLabel)}</figcaption>
+                      </figure>
                     </div>
                   </div>`;
                 })
@@ -375,11 +385,13 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
         ? `<div class="lj-ve-card"><h2>Views only in one version</h2><div class="lj-ve-grid">${[
             ...rAdded.map((slot) => {
               const pretty = formatSlot(slot);
-              return `<figure class="lj-ve-shot" data-src="${esc(bustUrl(tr[slot]))}" data-cap="Added in ${esc(toLabel)} · ${esc(pretty)}"><img src="${esc(bustUrl(tr[slot]))}" alt="${esc(pretty)}" loading="lazy" /><figcaption><strong>Added</strong> in ${esc(toLabel)} · <span title="${esc(slot)}">${esc(pretty)}</span></figcaption></figure>`;
+              const url = bustUrl(tr[slot]);
+              return `<figure class="lj-ve-shot"><button type="button" class="lj-ve-shot-trigger" data-lb-trigger data-lb-gallery="lj-ve-gallery" data-src="${esc(url)}" data-alt="${esc(pretty)}" data-caption="Added in ${esc(toLabel)} · ${esc(pretty)}" data-context="${esc(fromLabel)} → ${esc(toLabel)}" data-group="${esc(slot)}" data-group-label="${esc(pretty)}" data-meta="${esc(slot)} · Added"><img src="${esc(url)}" alt="${esc(pretty)}" loading="lazy" /></button><figcaption><strong>Added</strong> in ${esc(toLabel)} · <span title="${esc(slot)}">${esc(pretty)}</span></figcaption></figure>`;
             }),
             ...rRemoved.map((slot) => {
               const pretty = formatSlot(slot);
-              return `<figure class="lj-ve-shot" data-src="${esc(bustUrl(fr[slot]))}" data-cap="Only in ${esc(fromLabel)} · ${esc(pretty)}"><img src="${esc(bustUrl(fr[slot]))}" alt="${esc(pretty)}" loading="lazy" /><figcaption><strong>Only in</strong> ${esc(fromLabel)} · <span title="${esc(slot)}">${esc(pretty)}</span></figcaption></figure>`;
+              const url = bustUrl(fr[slot]);
+              return `<figure class="lj-ve-shot"><button type="button" class="lj-ve-shot-trigger" data-lb-trigger data-lb-gallery="lj-ve-gallery" data-src="${esc(url)}" data-alt="${esc(pretty)}" data-caption="Only in ${esc(fromLabel)} · ${esc(pretty)}" data-context="${esc(fromLabel)} → ${esc(toLabel)}" data-group="${esc(slot)}" data-group-label="${esc(pretty)}" data-meta="${esc(slot)} · Removed"><img src="${esc(url)}" alt="${esc(pretty)}" loading="lazy" /></button><figcaption><strong>Only in</strong> ${esc(fromLabel)} · <span title="${esc(slot)}">${esc(pretty)}</span></figcaption></figure>`;
             }),
           ].join('')}</div></div>`
         : '';
@@ -425,18 +437,11 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
 
       metaEl.innerHTML = `${order.length} versions · #${idx + 1} of ${order.length}${liveBadge}`;
 
-      const nextParams = new URLSearchParams();
-      nextParams.set('v', currentId);
-      if (compareId) nextParams.set('compare', compareId);
-      if (mode === 'diff') nextParams.set('mode', 'diff');
-      window.history.replaceState(null, '', `${window.location.pathname}?${nextParams.toString()}`);
+      const nextUrl = buildVersionUrl(window.location.pathname, basePath, currentId, compareId, mode);
+      window.history.replaceState(null, '', nextUrl);
 
       if (mode === 'state') renderFullState(v);
       else renderDiff(v);
-
-      bodyEl.querySelectorAll<HTMLElement>('.lj-ve-shot').forEach((fig) => {
-        fig.addEventListener('click', () => openLb(fig.dataset.src || '', fig.dataset.cap || ''));
-      });
     };
 
     prevBtn.addEventListener('click', () => {
@@ -790,43 +795,13 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
     color: var(--muted, #57524b);
     word-break: break-word;
   }
-  .lj-ve-lightbox {
-    position: fixed;
-    inset: 0;
-    z-index: 1000;
-    background: rgba(15, 13, 12, 0.88);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1.5rem;
-  }
-  .lj-ve-lightbox[hidden] {
-    display: none;
-  }
-  .lj-ve-lb-fig {
-    margin: 0;
-    max-width: 92vw;
-    max-height: 90vh;
-    text-align: center;
-    color: #f6f3ee;
-  }
-  .lj-ve-lb-fig img {
-    max-width: 92vw;
-    max-height: 82vh;
-    border-radius: 8px;
-  }
-  .lj-ve-lb-close {
-    position: absolute;
-    top: 1rem;
-    right: 1rem;
-    width: 44px;
-    height: 44px;
-    border-radius: 999px;
-    border: none;
-    background: rgba(255, 255, 255, 0.16);
-    color: #fff;
-    font-size: 1.6rem;
-    cursor: pointer;
+  .lj-ve-shot-trigger {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
   }
   @media (max-width: 720px) {
     .lj-ve-tabs {

@@ -211,4 +211,17 @@ describe('VersionExplorer live updates', () => {
     assert.match(src, /tabState\.disabled = true/);
     assert.match(src, /tabDiff\.disabled = true/);
   });
+
+  it('reuses shared LightboxGallery, supports basePath routing, and avoids nested <main>', () => {
+    const compPath = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname),
+      '../components/VersionExplorer.astro'
+    );
+    const src = fs.readFileSync(compPath, 'utf8');
+    assert.ok(!src.includes('<main'), 'VersionExplorer must not render a nested <main> landmark');
+    assert.ok(!src.includes('lj-ve-lightbox'), 'VersionExplorer must not carry a forked lightbox modal');
+    assert.match(src, /import LightboxGallery from ['"]\.\/LightboxGallery\.astro['"]/);
+    assert.match(src, /basePath\?:/);
+    assert.match(src, /data-lb-trigger/);
+  });
 });

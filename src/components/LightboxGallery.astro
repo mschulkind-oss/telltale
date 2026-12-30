@@ -12,6 +12,8 @@ export interface GalleryItem {
   streamLabel?: string;
   streamAccent?: string;
   timestamp?: string;
+  group?: string;
+  groupLabel?: string;
 }
 
 export interface Props {
@@ -27,7 +29,7 @@ const {
   items = [],
   columns = 3,
   mode = 'grid',
-  storageKey = DEFAULT_READ_STORAGE_KEY,
+  storageKey = '',
 } = Astro.props;
 ---
 
@@ -57,6 +59,8 @@ const {
             data-stream-label={item.streamLabel ?? ''}
             data-stream-accent={item.streamAccent ?? ''}
             data-timestamp={item.timestamp ?? ''}
+            data-group={item.group ?? ''}
+            data-group-label={item.groupLabel ?? item.group ?? ''}
             aria-label={`Open ${item.alt} in lightbox`}
           >
             <img src={item.src} alt={item.alt} loading="lazy" />
@@ -112,6 +116,8 @@ const {
         <button type="button" class="lb-btn" data-lb-zoom-out aria-label="Zoom out">−</button>
         <button type="button" class="lb-btn tabular" data-lb-zoom-reset aria-label="Reset zoom">100%</button>
         <button type="button" class="lb-btn" data-lb-zoom-in aria-label="Zoom in">+</button>
+        <button type="button" class="lb-btn" data-lb-group-prev aria-label="Previous group" hidden>↑ Group</button>
+        <button type="button" class="lb-btn" data-lb-group-next aria-label="Next group" hidden>↓ Group</button>
         <button type="button" class="lb-btn" data-lb-prev aria-label="Previous image">← Prev</button>
         <button type="button" class="lb-btn" data-lb-next aria-label="Next image">Next →</button>
         <button type="button" class="lb-btn lb-btn--close" data-lb-close aria-label="Close viewer">Close</button>
@@ -128,6 +134,7 @@ const {
       <div class="lightbox-hints">
         <span>←/→ flip</span>
         <span aria-hidden="true">·</span>
+        <span data-lb-group-hint hidden>↑/↓ group · </span>
         <span>R read</span>
         <span aria-hidden="true">·</span>
         <span>Scroll or +/- zoom</span>
@@ -150,10 +157,14 @@ const {
     markKeysRead,
     saveReadState,
   } from '../lib/readState';
+  import { getGroupInfo, stepAcrossGroups, stepWithinGroup } from '../lib/lightboxNav';
 
   document.querySelectorAll<HTMLElement>('[data-lightbox-gallery]').forEach((root) => {
     const galleryId = root.dataset.lightboxGallery || '';
-    const storageKey = root.dataset.storageKey || DEFAULT_READ_STORAGE_KEY;
+    const storageKey =
+      root.dataset.storageKey ||
+      document.documentElement.dataset.readStorageKey ||
+      DEFAULT_READ_STORAGE_KEY;
     const dialog = root.querySelector<HTMLDialogElement>('[data-lightbox-dialog]');
     if (!dialog || !galleryId) return;
 
@@ -175,6 +186,16 @@ const {
     const reportLinkEl = dialog.querySelector<HTMLAnchorElement>('[data-lb-report]')!;
     const readBtnEl = dialog.querySelector<HTMLButtonElement>('[data-lb-read]')!;
     const zoomResetBtn = dialog.querySelector<HTMLButtonElement>('[data-lb-zoom-reset]')!;
+    const groupPrevBtn = dialog.querySelector<HTMLButtonElement>('[data-lb-group-prev]');
+    const groupNextBtn = dialog.querySelector<HTMLButtonElement>('[data-lb-group-next]');
+    const groupHintEl = dialog.querySelector<HTMLElement>('[data-lb-group-hint]');
+
+    function getNavItems() {
+      return triggers.map((el) => ({
+        group: el.dataset.group || '',
+        groupLabel: el.dataset.groupLabel || '',
+      }));
+    }
 
     let triggers: HTMLButtonElement[] = [];
     let index = 0;
@@ -311,7 +332,16 @@ const {
 
       captionEl.textContent = btn.dataset.caption || btn.dataset.alt || '';
       metaEl.textContent = btn.dataset.meta || 'No additional notes';
-      countEl.textContent = `${index + 1} / ${triggers.length}`;
+      const groupInfo = getGroupInfo(getNavItems(), index);
+      if (groupInfo.hasGroups) {
+        const prefix = groupInfo.groupLabel ? `${groupInfo.groupLabel} · ` : '';
+        countEl.textContent = `${prefix}${groupInfo.itemInGroupIndex + 1} / ${groupInfo.groupSize} (group ${groupInfo.groupIndex + 1}/${groupInfo.groupCount})`;
+      } else {
+        countEl.textContent = `${index + 1} / ${triggers.length}`;
+      }
+      if (groupPrevBtn) groupPrevBtn.hidden = !groupInfo.hasGroups;
+      if (groupNextBtn) groupNextBtn.hidden = !groupInfo.hasGroups;
+      if (groupHintEl) groupHintEl.hidden = !groupInfo.hasGroups;
 
       const reportHref = btn.dataset.reportHref || '';
       if (reportHref) {
@@ -385,8 +415,10 @@ const {
     });
 
     dialog.querySelector('[data-lb-close]')?.addEventListener('click', () => dialog.close());
-    dialog.querySelector('[data-lb-prev]')?.addEventListener('click', () => show(index - 1));
-    dialog.querySelector('[data-lb-next]')?.addEventListener('click', () => show(index + 1));
+    dialog.querySelector('[data-lb-prev]')?.addEventListener('click', () => show(stepWithinGroup(getNavItems(), index, -1)));
+    dialog.querySelector('[data-lb-next]')?.addEventListener('click', () => show(stepWithinGroup(getNavItems(), index, 1)));
+    groupPrevBtn?.addEventListener('click', () => show(stepAcrossGroups(getNavItems(), index, -1)));
+    groupNextBtn?.addEventListener('click', () => show(stepAcrossGroups(getNavItems(), index, 1)));
     dialog.querySelector('[data-lb-zoom-in]')?.addEventListener('click', () => zoomBy(1.3));
     dialog.querySelector('[data-lb-zoom-out]')?.addEventListener('click', () => zoomBy(1 / 1.3));
     zoomResetBtn.addEventListener('click', resetView);
@@ -576,7 +608,7 @@ const {
         suppressStageClickUntil = Date.now() + 260;
         const velocity = Math.abs(dx) / Math.max(1, elapsed);
         if (triggers.length > 1 && (Math.abs(dx) >= 56 || (Math.abs(dx) >= 28 && velocity > 0.35))) {
-          show(dx > 0 ? index - 1 : index + 1);
+          show(stepWithinGroup(getNavItems(), index, dx > 0 ? -1 : 1));
           clearDragFeedback();
         } else {
           clearDragFeedback();
@@ -624,10 +656,22 @@ const {
       const key = e.key;
       if (key === 'ArrowRight') {
         e.preventDefault();
-        show(index + 1);
+        show(stepWithinGroup(getNavItems(), index, 1));
       } else if (key === 'ArrowLeft') {
         e.preventDefault();
-        show(index - 1);
+        show(stepWithinGroup(getNavItems(), index, -1));
+      } else if (key === 'ArrowUp') {
+        const nav = getNavItems();
+        if (getGroupInfo(nav, index).hasGroups) {
+          e.preventDefault();
+          show(stepAcrossGroups(nav, index, -1));
+        }
+      } else if (key === 'ArrowDown') {
+        const nav = getNavItems();
+        if (getGroupInfo(nav, index).hasGroups) {
+          e.preventDefault();
+          show(stepAcrossGroups(nav, index, 1));
+        }
       } else if (key === '+' || key === '=') {
         zoomBy(1.25);
       } else if (key === '-') {

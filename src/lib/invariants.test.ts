@@ -69,3 +69,23 @@ test('thumbCacheControl never emits no-cache', () => {
     }
   }
 });
+
+test('zero :hover transform motion remains anywhere in lab-journal src/', () => {
+  const offenders: string[] = [];
+  for (const file of walkFiles(SRC_ROOT)) {
+    if (!file.endsWith('.css') && !file.endsWith('.astro')) continue;
+    const raw = fs.readFileSync(file, 'utf8');
+    const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+    let m: RegExpExecArray | null;
+    while ((m = ruleRe.exec(stripped)) !== null) {
+      const selector = m[1];
+      const body = m[2];
+      if (!selector.includes(':hover')) continue;
+      if (/(?<![a-z-])transform\s*:\s*(?!none\b)/i.test(body)) {
+        offenders.push(`${path.relative(SRC_ROOT, file)}: ${selector.trim().replace(/\s+/g, ' ')}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `found :hover transform motion in: ${offenders.join('; ')}`);
+});

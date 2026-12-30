@@ -42,7 +42,7 @@ All entries below were ratified on `2026-12-30`.
 
 4. **Zero `:hover` transform motion and zero dimming of photos or text.**
    Interactive cards, tiles, links, and buttons never translate or scale on `:hover`; use cursor, border, or subtle background tint only.
-   **Enforced by:** not yet mechanically enforced — adding a `:hover` `transform` check to [invariants.test.ts](../src/lib/invariants.test.ts) is first on [roadmap.md](./roadmap.md).
+   **Enforced by:** [invariants.test.ts](../src/lib/invariants.test.ts).
 
 5. **Zero full-page auto-reload by default.**
    `StudioLightLayout.astro` defaults `disableAutoReload = true` and `liveSync.ts` defaults `autoReload = false` so live updates never interrupt audio playback, open lightboxes, or scroll position.
@@ -62,4 +62,4 @@ All entries below were ratified on `2026-12-30`.
 
 9. **Per-workspace read-state storage keys.**
    Read-state tracking never hardcodes a single global `localStorage` key when `data-read-storage-key` is configured on `<html>`.
-   **Enforced by:** [readState.test.ts](../src/lib/readState.test.ts) (full component propagation queued on [roadmap.md](./roadmap.md)).
+   **Enforced by:** [readState.test.ts](../src/lib/readState.test.ts) and [LightboxGallery.astro](../src/components/LightboxGallery.astro).
