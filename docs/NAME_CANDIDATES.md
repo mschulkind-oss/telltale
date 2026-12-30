@@ -87,6 +87,31 @@ Echoes the tactile, workshop/printshop naming style across public `mschulkind-os
 | `platekeeper` | 11 | ✓ | ✓ | ✓ | ✓ | Echoes `*-keeper` for keeping plates, versions, and manifests. |
 | `galleywall` | 10 | ✓ | ✓ | ✓ | ✓ | Editorial proof wall for reviewing iterative layouts. |
 
+## Telltale-adjacent and ecosystem-complementary round
+
+Explores tactile, optical, witness-mark, and maritime/instrument names alongside the broader public ecosystem (`vantage`, `flapboard`, `sidescope`, `swarf`, `tillr`, `waxon`, `goldfish`). Probed live on 2026-12-30.
+
+| Name | Len | PyPI | npm | GitHub user | `mschulkind-oss` repo | Ecosystem fit |
+| :--- | ---: | :---: | :---: | :---: | :---: | :--- |
+| `traybook` | 8 | ✓ | ✓ | ✓ | ✓ | Darkroom tray + notebook in one crisp word; complements live status dashboards. |
+| `assaybook` | 9 | ✓ | ✓ | ✓ | ✓ | Literally a book of assays/tests and measured outcomes. |
+| `swatchbox` | 9 | ✓ | ✓ | ✓ | ✓ | Sample box for visual, lighting, material, and audio swatches. |
+| `proofcase` | 9 | ✓ | ✓ | ✓ | ✓ | Holds visual proofs, audio proofs, and side-by-side comparisons. |
+| `proofglass` | 10 | ✓ | ✓ | ✓ | ✓ | Optical inspection glass for reviewing proofs without naming a single modality. |
+| `checkglass` | 10 | ✓ | ✓ | ✓ | ✓ | Direct, plain instrument name for inspecting rendered outputs. |
+| `loupeglass` | 10 | ✓ | ✓ | ✓ | ✓ | Pairs the magnifier metaphor with a clean instrument feel. |
+| `lensbox` | 7 | ✓ | ✓ | ✗ | ✓ | Compact 7-char optical box (only the GitHub user handle is taken). |
+| `lensbook` | 8 | ✓ | ✓ | ✗ | ✓ | Optical notebook (only the GitHub user handle is taken). |
+| `leadline` | 8 | ✓ | ✓ | ✗ | ✓ | Maritime sounding line for taking honest measurements (only GH user taken). |
+| `glassmark` | 9 | ✓ | ✓ | ✗ | ✓ | Witness mark seen through inspection glass (only GH user taken). |
+| `glassbook` | 9 | ✓ | ✓ | ✗ | ✓ | Clean optical notebook compound (only GH user taken). |
+| `slidecase` | 9 | ✓ | ✓ | ✗ | ✓ | Case for ordered slides, renders, and frames (only GH user taken). |
+| `benchglass` | 10 | ✓ | ✓ | ✗ | ✓ | Workbench inspection glass (only GH user taken). |
+| `charttable` | 10 | ✓ | ✓ | ✗ | ✓ | Navigation chart table for comparing iterations and lineage (only GH user taken). |
+| `witnessmark` | 11 | ✓ | ✓ | ✗ | ✓ | Exact machining/craft term for the proof mark left by a run (only GH user taken). |
+
+Note on `telltale`: the name is already taken on PyPI, npm, GitHub user namespace, and `mschulkind-oss/telltale` (the operator cockpit repo). Swapping names between the cockpit and this notebook would be a coordinated rename across both repos; metaphorically, "telltale" works as either a live dashboard indicator (cockpit) or the witness mark left by an experiment run (notebook).
+
 ## Recommendation and defense
 
 Across public `mschulkind-oss` repositories (`flapboard`, `vantage`, `swarf`, `sidescope`, `tilekeeper`, `waxon`, `goldfish`, `polyclav`, `tillr`, `mavor`, `tokenbadger`), the strongest names are concrete, tactile nouns or crisp two-word compounds rather than generic SaaS labels. Every finalist below is available across PyPI, npm, GitHub user namespace, and `mschulkind-oss`.
