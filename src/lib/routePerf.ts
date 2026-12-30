@@ -35,6 +35,12 @@ function roundMs(value: number | undefined | null): number | null {
   return Number(value.toFixed(1));
 }
 
+function navTimingMs(end: unknown, start: unknown): number | null {
+  if (typeof end !== 'number' || !Number.isFinite(end) || end <= 0) return null;
+  const origin = typeof start === 'number' && Number.isFinite(start) ? start : 0;
+  return roundMs(end - origin);
+}
+
 export function shortResourceName(rawName: string): string {
   try {
     const u = new URL(rawName, 'http://localhost');
@@ -126,10 +132,10 @@ export function installRoutePerfObserver(options: InstallRoutePerfOptions = {}) 
     const navEntries = performance.getEntriesByType?.('navigation') as any[] | undefined;
     const nav = navEntries?.[0];
     if (nav) {
-      state.ttfbMs = roundMs(nav.responseStart - nav.startTime);
-      state.domInteractiveMs = roundMs(nav.domInteractive - nav.startTime);
-      state.domContentLoadedMs = roundMs(nav.domContentLoadedEventEnd - nav.startTime);
-      state.loadCompleteMs = roundMs(nav.loadEventEnd - nav.startTime);
+      state.ttfbMs = navTimingMs(nav.responseStart, nav.startTime);
+      state.domInteractiveMs = navTimingMs(nav.domInteractive, nav.startTime);
+      state.domContentLoadedMs = navTimingMs(nav.domContentLoadedEventEnd, nav.startTime);
+      state.loadCompleteMs = navTimingMs(nav.loadEventEnd, nav.startTime);
     }
 
     const paintEntries = performance.getEntriesByType?.('paint') as any[] | undefined;

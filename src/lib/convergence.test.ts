@@ -5,6 +5,7 @@ import {
   computeSubscoreBars,
   decisionPillTone,
   formatConvergenceScore,
+  formatInlineMarkdown,
   formatMetricValue,
   formatScoreDelta,
   humanizeConvergenceKey,
@@ -80,6 +81,19 @@ test('renderStructuredProseHtml formats markdown, lists, inline enumerations, an
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.ok(html.includes('<ul><li>Fixed <strong>eaves</strong></li><li>Added <code>gutter</code></li></ul>'));
   assert.ok(html.includes('<p>Next steps:</p><ol><li>calibrate sun</li><li>tighten framing.</li></ol><p>Ready for review.</p>'));
+});
+
+test('formatInlineMarkdown and renderStructuredProseHtml preserve $-patterns inside code spans', () => {
+  assert.equal(
+    formatInlineMarkdown('Run `sed s/a/$&/` with `$$10` and `$1` and `a$\'b`'),
+    "Run <code>sed s/a/$&/</code> with <code>$$10</code> and <code>$1</code> and <code>a$'b</code>"
+  );
+
+  const html = renderStructuredProseHtml('Use **safe** `echo $& $$ $1` now.');
+  assert.equal(
+    html,
+    '<div class="vc-prose"><p>Use <strong>safe</strong> <code>echo $&amp; $$ $1</code> now.</p></div>'
+  );
 });
 
 test('score, delta, severity, decision, and metric helpers format cleanly', () => {

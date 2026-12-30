@@ -196,4 +196,19 @@ describe('VersionExplorer live updates', () => {
     assert.match(src, /bustUrl/);
     assert.match(src, /lj-ve-live/);
   });
+
+  it('guards empty and missing version states without throwing', () => {
+    const compPath = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname),
+      '../components/VersionExplorer.astro'
+    );
+    const src = fs.readFileSync(compPath, 'utf8');
+    assert.match(src, /if \(!v \|\| order\.length === 0\)/);
+    assert.match(src, /normalizeOrder/);
+    assert.match(src, /v\.status \|\| 'unknown'/);
+    assert.match(src, /curSel\.disabled = true/);
+    assert.match(src, /cmpSel\.disabled = true/);
+    assert.match(src, /tabState\.disabled = true/);
+    assert.match(src, /tabDiff\.disabled = true/);
+  });
 });

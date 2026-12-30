@@ -485,7 +485,25 @@ export function loadAssetIndex(
       const cached = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as AssetIndex;
       if (cached && cached.schema === ASSET_INDEX_SCHEMA && Array.isArray(cached.items)) {
         if (!options.autoRebuild) return cached;
-        return cached;
+        const files: Array<{ rel: string; abs: string }> = [];
+        collectJsonFiles(dir, dir, files);
+        let maxMtimeMs = 0;
+        for (const f of files) {
+          try {
+            const st = fs.statSync(f.abs);
+            if (st.mtimeMs > maxMtimeMs) maxMtimeMs = st.mtimeMs;
+          } catch {
+            // Unreadable files are recorded during rebuild just like buildAssetIndex.
+          }
+        }
+        if (
+          files.length === cached.count &&
+          typeof cached.max_mtime_ms === 'number' &&
+          Number.isFinite(cached.max_mtime_ms) &&
+          Math.abs(maxMtimeMs - cached.max_mtime_ms) < 0.001
+        ) {
+          return cached;
+        }
       }
     } catch {
       // Fall through to rebuild.

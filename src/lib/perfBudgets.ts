@@ -262,10 +262,11 @@ export async function runRoutePerfSuite(
     const perfRes = await fetchImpl(`${origin}/api/perf`, { signal: AbortSignal.timeout(5_000) });
     if (perfRes.ok) {
       const json = (await perfRes.json()) as {
+        recent?: Array<{ url?: string; cpuMs?: number }>;
         server?: { routes?: PerfEndpointRouteSummary[]; recent?: Array<{ url?: string; cpuMs?: number }> };
       };
       perfServer = json.server ?? null;
-      const recent = json.server?.recent ?? [];
+      const recent = json.recent ?? json.server?.recent ?? [];
       for (const m of measurements) {
         if (m.warm.cpuMs !== null) continue;
         const match = [...recent].reverse().find((r) => r.url === m.route && typeof r.cpuMs === 'number');

@@ -81,15 +81,23 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
     const dataEl = document.getElementById('lj-ve-data');
     if (!dataEl) return;
     const init = JSON.parse(dataEl.textContent || '{}');
-    let versions: any[] = Array.isArray(init.versions) ? init.versions : [];
+    let versions: any[] = Array.isArray(init.versions)
+      ? init.versions.filter((v: any) => v && typeof v.id === 'string')
+      : [];
     let index: any = init.index || {};
     const itemLabel: string = init.itemLabel || 'Items';
     const liveIndexUrl: string = init.liveIndexUrl || '';
     const eventsUrl: string = init.eventsUrl || '/api/events';
-    if (versions.length === 0) return;
+
+    const normalizeOrder = (rawOrder: unknown, map: Map<string, any>): string[] => {
+      const ids = Array.isArray(rawOrder)
+        ? rawOrder.filter((id): id is string => typeof id === 'string' && map.has(id))
+        : [];
+      return ids.length > 0 ? ids : [...map.keys()];
+    };
 
     const byId = new Map<string, any>(versions.map((v: any) => [v.id, v]));
-    let order: string[] = index?.order?.length ? index.order : versions.map((v: any) => v.id);
+    let order: string[] = normalizeOrder(index?.order, byId);
     let mediaVersion = index?.max_mtime_ms ? String(Math.round(index.max_mtime_ms)) : '';
     let liveStatus = liveIndexUrl ? 'live' : '';
 
@@ -145,7 +153,7 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
         if (!v) continue;
         const opt = document.createElement('option');
         opt.value = v.id;
-        opt.textContent = `${v.label || v.id} [${v.status.toUpperCase()}]`;
+        opt.textContent = `${v.label || v.id} [${String(v.status || 'unknown').toUpperCase()}]`;
         sel.appendChild(opt);
       }
     };
@@ -154,8 +162,10 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
     fillSelect(cmpSel, true);
 
     const params = new URLSearchParams(window.location.search);
-    let currentId = params.get('v') && byId.has(params.get('v')!) ? params.get('v')! : order[order.length - 1];
-    let compareId = params.get('compare') && byId.has(params.get('compare')!) ? params.get('compare')! : '';
+    const paramV = params.get('v');
+    const paramCmp = params.get('compare');
+    let currentId = paramV && byId.has(paramV) ? paramV : order[order.length - 1] || '';
+    let compareId = paramCmp && byId.has(paramCmp) ? paramCmp : '';
     let mode: 'state' | 'diff' = params.get('mode') === 'diff' ? 'diff' : 'state';
 
     const openLb = (src: string, cap: string) => {
@@ -247,8 +257,8 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
             <table class="lj-ve-table"><thead><tr><th>Name</th><th>Revision</th><th>Status</th><th>Notes</th></tr></thead><tbody>
               ${itemsEntries
                 .map(([name, info]: [string, any]) => {
-                  const notes = [info.filament ? `filament: ${info.filament}` : '', info.deliverable ? `file: ${info.deliverable}` : '', info.notes || ''].filter(Boolean).join(' · ');
-                  return `<tr><td><code>${esc(name)}</code></td><td>${esc(info.revision || '—')}</td><td>${esc(info.status || '—')}</td><td>${esc(notes || '—')}</td></tr>`;
+                  const notes = [info?.filament ? `filament: ${info.filament}` : '', info?.deliverable ? `file: ${info.deliverable}` : '', info?.notes || ''].filter(Boolean).join(' · ');
+                  return `<tr><td><code>${esc(name)}</code></td><td>${esc(info?.revision || '—')}</td><td>${esc(info?.status || '—')}</td><td>${esc(notes || '—')}</td></tr>`;
                 })
                 .join('')}
             </tbody></table>
@@ -261,12 +271,13 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
             .join('')}</ol></div>`
         : '';
 
+      const status = String(v.status || 'unknown');
       bodyEl.innerHTML = `
         <div class="lj-ve-summary">
           <div class="lj-ve-badges">
-            <span class="lj-ve-badge is-${esc(v.status)}">${esc(v.status.toUpperCase())}</span>
+            <span class="lj-ve-badge is-${esc(status)}">${esc(status.toUpperCase())}</span>
             ${v.source?.commit ? `<code class="lj-ve-sha">${esc(v.source.commit)}</code>` : ''}
-            <span class="lj-ve-date">${esc(v.created_at)}</span>
+            ${v.created_at ? `<span class="lj-ve-date">${esc(v.created_at)}</span>` : ''}
           </div>
           <h2>${esc(v.title || v.label || v.id)}</h2>
           ${v.summary ? `<p>${esc(v.summary)}</p>` : ''}
@@ -328,7 +339,7 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
       const iHtml = `<div class="lj-ve-card"><h2>${esc(itemLabel)} changed (${iChanges.length})</h2>${
         iChanges.length
           ? `<table class="lj-ve-table"><thead><tr><th>Name</th><th>Before</th><th>After</th></tr></thead><tbody>${iChanges
-              .map((k) => `<tr><td><code>${esc(k)}</code></td><td>${k in fi ? esc(fi[k].revision || fi[k].notes || JSON.stringify(fi[k])) : '<em>added</em>'}</td><td>${k in ti ? esc(ti[k].revision || ti[k].notes || JSON.stringify(ti[k])) : '<em>removed</em>'}</td></tr>`)
+              .map((k) => `<tr><td><code>${esc(k)}</code></td><td>${k in fi ? esc(fi[k]?.revision || fi[k]?.notes || JSON.stringify(fi[k])) : '<em>added</em>'}</td><td>${k in ti ? esc(ti[k]?.revision || ti[k]?.notes || JSON.stringify(ti[k])) : '<em>removed</em>'}</td></tr>`)
               .join('')}</tbody></table>`
           : `<p>No ${esc(itemLabel.toLowerCase())} changes.</p>`
       }</div>`;
@@ -377,9 +388,33 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
     };
 
     const render = () => {
+      if (currentId && !byId.has(currentId)) {
+        currentId = order[order.length - 1] || '';
+      }
+      const v: any = currentId ? byId.get(currentId) : null;
+      const liveBadge = liveIndexUrl
+        ? ` <span class="lj-ve-live${liveStatus === 'syncing' ? ' is-syncing' : ''}" title="Auto-refreshing from ${esc(liveIndexUrl)}">● Live</span>`
+        : '';
+
+      if (!v || order.length === 0) {
+        prevBtn.disabled = true;
+        nextBtn.disabled = true;
+        curSel.disabled = true;
+        cmpSel.disabled = true;
+        tabState.disabled = true;
+        tabDiff.disabled = true;
+        metaEl.innerHTML = `0 versions${liveBadge}`;
+        bodyEl.innerHTML = '<p class="lj-ve-empty">No versions found yet.</p>';
+        return;
+      }
+
       const idx = order.indexOf(currentId);
       prevBtn.disabled = idx <= 0;
-      nextBtn.disabled = idx >= order.length - 1;
+      nextBtn.disabled = idx < 0 || idx >= order.length - 1;
+      curSel.disabled = false;
+      cmpSel.disabled = false;
+      tabState.disabled = false;
+      tabDiff.disabled = false;
       curSel.value = currentId;
       cmpSel.value = compareId;
 
@@ -388,10 +423,6 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
       tabDiff.classList.toggle('is-active', mode === 'diff');
       tabDiff.setAttribute('aria-selected', String(mode === 'diff'));
 
-      const v: any = byId.get(currentId);
-      const liveBadge = liveIndexUrl
-        ? ` <span class="lj-ve-live${liveStatus === 'syncing' ? ' is-syncing' : ''}" title="Auto-refreshing from ${esc(liveIndexUrl)}">● Live</span>`
-        : '';
       metaEl.innerHTML = `${order.length} versions · #${idx + 1} of ${order.length}${liveBadge}`;
 
       const nextParams = new URLSearchParams();
@@ -454,6 +485,7 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
           const res = await fetch(liveIndexUrl, { cache: 'no-store' });
           if (!res.ok) return;
           const nextIndex = await res.json();
+          if (!nextIndex || typeof nextIndex !== 'object') return;
           if (
             nextIndex.generated_at === index?.generated_at &&
             nextIndex.max_mtime_ms === index?.max_mtime_ms &&
@@ -462,29 +494,30 @@ const payload = JSON.stringify({ versions, index, itemLabel, liveIndexUrl, event
             return;
           }
           liveStatus = 'syncing';
-          const prevLatest = order[order.length - 1];
+          const prevLatest = order[order.length - 1] || '';
           const entries: any[] = Array.isArray(nextIndex.entries) ? nextIndex.entries : [];
           const fetched = await Promise.all(
             entries.map(async (entry) => {
+              if (!entry || typeof entry.file !== 'string') return null;
               const r = await fetch(`${baseDir}${encodeURIComponent(entry.file)}`, { cache: 'no-store' });
               if (!r.ok) return null;
               return await r.json();
             })
           );
-          const nextVersions = fetched.filter(Boolean);
+          const nextVersions = fetched.filter((nv: any) => nv && typeof nv.id === 'string');
           if (!nextVersions.length) return;
 
           byId.clear();
           for (const nv of nextVersions) byId.set(nv.id, nv);
           versions = nextVersions;
           index = nextIndex;
-          order = nextIndex.order?.length ? nextIndex.order : nextVersions.map((nv: any) => nv.id);
+          order = normalizeOrder(nextIndex.order, byId);
           mediaVersion = nextIndex.max_mtime_ms
             ? String(Math.round(nextIndex.max_mtime_ms))
             : String(Date.now());
 
-          const nextLatest = order[order.length - 1];
-          if (currentId === prevLatest || !byId.has(currentId)) {
+          const nextLatest = order[order.length - 1] || '';
+          if (!currentId || currentId === prevLatest || !byId.has(currentId)) {
             currentId = nextLatest;
           }
           if (compareId && !byId.has(compareId)) compareId = '';

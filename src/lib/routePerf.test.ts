@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   formatPerfConsoleLine,
+  installRoutePerfObserver,
   shortResourceName,
   summarizeResources,
 } from './routePerf.ts';
@@ -51,4 +52,80 @@ test('formatPerfConsoleLine produces readable single-line diagnostics', () => {
   assert.match(line, /lcp=150\.2ms/);
   assert.match(line, /longTasks=1\(max=68\.4ms\)/);
   assert.match(line, /slowest=\[\/api\/thumb\?path=x\.png \(95\.3ms\)\]/);
+});
+
+test('installRoutePerfObserver treats unfired 0 navigation timings as null', () => {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const prevPerformance = (globalThis as any).performance;
+  const prevObserver = (globalThis as any).PerformanceObserver;
+
+  let navEntry: Record<string, unknown> = {};
+  (globalThis as any).window = {
+    location: { pathname: '/test' },
+    setTimeout: () => 0,
+    addEventListener: () => {},
+  };
+  (globalThis as any).document = {
+    readyState: 'loading',
+    hidden: false,
+    addEventListener: () => {},
+  };
+  (globalThis as any).performance = {
+    getEntriesByType: (type: string) => (type === 'navigation' ? [navEntry] : []),
+  };
+  (globalThis as any).PerformanceObserver = undefined;
+
+  try {
+    const api = installRoutePerfObserver({ beaconUrl: null, logToConsole: false });
+    assert.ok(api);
+
+    navEntry = {
+      startTime: 0,
+      responseStart: 0,
+      domInteractive: 0,
+      domContentLoadedEventEnd: 0,
+      loadEventEnd: 0,
+    };
+    const unfired = api.summary();
+    assert.equal(unfired.ttfbMs, null);
+    assert.equal(unfired.domInteractiveMs, null);
+    assert.equal(unfired.domContentLoadedMs, null);
+    assert.equal(unfired.loadCompleteMs, null);
+
+    navEntry = {
+      startTime: 0,
+      responseStart: 15.24,
+      domInteractive: 42.1,
+      domContentLoadedEventEnd: 0,
+      loadEventEnd: 0,
+    };
+    const partial = api.summary();
+    assert.equal(partial.ttfbMs, 15.2);
+    assert.equal(partial.domInteractiveMs, 42.1);
+    assert.equal(partial.domContentLoadedMs, null);
+    assert.equal(partial.loadCompleteMs, null);
+
+    navEntry = {
+      startTime: 10,
+      responseStart: 22.5,
+      domInteractive: 40,
+      domContentLoadedEventEnd: 55,
+      loadEventEnd: 110,
+    };
+    const complete = api.summary();
+    assert.equal(complete.ttfbMs, 12.5);
+    assert.equal(complete.domInteractiveMs, 30);
+    assert.equal(complete.domContentLoadedMs, 45);
+    assert.equal(complete.loadCompleteMs, 100);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as any).document;
+    else (globalThis as any).document = prevDocument;
+    if (prevPerformance === undefined) delete (globalThis as any).performance;
+    else (globalThis as any).performance = prevPerformance;
+    if (prevObserver === undefined) delete (globalThis as any).PerformanceObserver;
+    else (globalThis as any).PerformanceObserver = prevObserver;
+  }
 });

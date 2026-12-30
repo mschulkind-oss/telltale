@@ -179,6 +179,62 @@ describe('assets flat-JSON ledger (lab-journal.asset/v1)', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('rebuilds stale cache when loadAssetIndex is called with autoRebuild: true', () => {
+    const dir = makeTempDir('lj-asset-stale-');
+    try {
+      const fileA = path.join(dir, 'a.json');
+      const fileB = path.join(dir, 'b.json');
+      const baseTime = new Date('2026-12-20T12:00:00Z');
+      fs.writeFileSync(fileA, JSON.stringify(makeRecord(1, { id: 'asset-a', summary: 'initial' })));
+      fs.utimesSync(fileA, baseTime, baseTime);
+
+      const idx0 = buildAssetIndex(dir, { generatedAt: '2026-12-20T12:00:00.000Z' });
+      assert.equal(idx0.count, 1);
+      assert.equal(idx0.items[0].summary, 'initial');
+
+      // Fresh cache with autoRebuild: true should be reused without rebuilding.
+      const idxCached = loadAssetIndex(dir, { autoRebuild: true });
+      assert.equal(idxCached.generated_at, idx0.generated_at);
+
+      // Adding a file (even with an older mtime) triggers rebuild under autoRebuild: true.
+      const olderTime = new Date('2026-12-20T11:00:00Z');
+      fs.writeFileSync(fileB, JSON.stringify(makeRecord(2, { id: 'asset-b', summary: 'second' })));
+      fs.utimesSync(fileB, olderTime, olderTime);
+
+      // Default autoRebuild: false keeps returning the cached index.
+      const idxNoRebuild = loadAssetIndex(dir);
+      assert.equal(idxNoRebuild.count, 1);
+
+      const idxAdded = loadAssetIndex(dir, { autoRebuild: true });
+      assert.equal(idxAdded.count, 2);
+      assert.ok(idxAdded.items.some((it) => it.id === 'asset-b'));
+
+      // Modifying a file with a newer mtime triggers rebuild.
+      const newerTime = new Date('2026-12-20T12:05:00Z');
+      fs.writeFileSync(fileA, JSON.stringify(makeRecord(1, { id: 'asset-a', summary: 'updated' })));
+      fs.utimesSync(fileA, newerTime, newerTime);
+
+      const idxModified = loadAssetIndex(dir, { autoRebuild: true });
+      assert.equal(idxModified.items.find((it) => it.id === 'asset-a')?.summary, 'updated');
+
+      // Deleting a file triggers rebuild.
+      fs.unlinkSync(fileB);
+      const idxDeleted = loadAssetIndex(dir, { autoRebuild: true });
+      assert.equal(idxDeleted.count, 1);
+      assert.equal(idxDeleted.items[0].id, 'asset-a');
+
+      // Corrupt/missing max_mtime_ms in cached index triggers rebuild.
+      const rawCache = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
+      delete rawCache.max_mtime_ms;
+      fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify(rawCache));
+      const idxNoMtime = loadAssetIndex(dir, { autoRebuild: true });
+      assert.equal(idxNoMtime.count, 1);
+      assert.ok(typeof idxNoMtime.max_mtime_ms === 'number' && idxNoMtime.max_mtime_ms > 0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('FeedView, SteeringView, and ContextCard contracts', () => {

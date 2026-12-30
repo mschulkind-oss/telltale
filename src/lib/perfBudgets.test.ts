@@ -4,6 +4,7 @@ import {
   evaluateRouteBudgets,
   formatPerfTable,
   parseServerTimingCpuMs,
+  runRoutePerfSuite,
   type RoutePerfBudget,
   type RoutePerfMeasurement,
 } from './perfBudgets.ts';
@@ -98,4 +99,56 @@ test('formatPerfTable renders readable columns and violation summary', () => {
   assert.match(table, /75\.3ms/);
   assert.match(table, /FAIL/);
   assert.match(table, /Budget result: FAIL \(0\/1 routes within budget, 1 violations\)/);
+});
+
+test('runRoutePerfSuite reads top-level /api/perf recent and falls back to server.recent', async () => {
+  const makeMockFetch = (perfPayload: unknown): typeof fetch => {
+    return (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('/api/perf?reset=1')) {
+        return new Response('{}', { status: 200 });
+      }
+      if (url.endsWith('/api/perf')) {
+        return new Response(JSON.stringify(perfPayload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/with-header')) {
+        return new Response('ok', {
+          status: 200,
+          headers: { 'server-timing': 'total;dur=20.0, cpu;dur=7.5' },
+        });
+      }
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch;
+  };
+
+  const topLevel = await runRoutePerfSuite({
+    baseUrl: 'http://localhost:4321',
+    routes: ['/no-header', '/with-header'],
+    repeatDelayMs: 0,
+    fetchImpl: makeMockFetch({
+      server: { routes: [] },
+      recent: [
+        { url: '/no-header', cpuMs: 42.34 },
+        { url: '/with-header', cpuMs: 99.9 },
+      ],
+    }),
+  });
+  assert.equal(topLevel.measurements[0].warm.cpuMs, 42.3);
+  assert.equal(topLevel.measurements[1].warm.cpuMs, 7.5);
+
+  const legacyNested = await runRoutePerfSuite({
+    baseUrl: 'http://localhost:4321',
+    routes: ['/legacy'],
+    repeatDelayMs: 0,
+    fetchImpl: makeMockFetch({
+      server: {
+        routes: [],
+        recent: [{ url: '/legacy', cpuMs: 18.76 }],
+      },
+    }),
+  });
+  assert.equal(legacyNested.measurements[0].warm.cpuMs, 18.8);
 });

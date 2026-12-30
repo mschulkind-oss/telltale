@@ -188,7 +188,7 @@ export function formatInlineMarkdown(escapedText: string): string {
   });
   out = out.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
   for (let i = 0; i < codeTokens.length; i++) {
-    out = out.replace(`\u0000CODE${i}\u0000`, codeTokens[i]);
+    out = out.replace(`\u0000CODE${i}\u0000`, () => codeTokens[i]);
   }
   return out;
 }
