@@ -87,8 +87,30 @@ Echoes the tactile, workshop/printshop naming style across public `mschulkind-os
 | `platekeeper` | 11 | ✓ | ✓ | ✓ | ✓ | Echoes `*-keeper` for keeping plates, versions, and manifests. |
 | `galleywall` | 10 | ✓ | ✓ | ✓ | ✓ | Editorial proof wall for reviewing iterative layouts. |
 
-## Final recommendation
+## Recommendation and defense
 
-- **Keep `lab-journal`** if you want the clearest, most self-describing name with zero rename churn across existing consumer submodules (available across all four channels).
-- **Best non-`lab` portfolio fit:** `loupebox` (8 chars — available everywhere, evokes the lightbox + loupe directly) or `platescope` (10 chars — available everywhere, echoes `sidescope` and names visual plate inspection).
-- **Runners-up:** `dryrack` (7 chars, darkroom charm, available everywhere) and `proofscope` (10 chars, covers both audio and visual proofs).
+Across public `mschulkind-oss` repositories (`flapboard`, `vantage`, `swarf`, `sidescope`, `tilekeeper`, `waxon`, `goldfish`, `polyclav`, `tillr`, `mavor`, `tokenbadger`), the strongest names are concrete, tactile nouns or crisp two-word compounds rather than generic SaaS labels. Every finalist below is available across PyPI, npm, GitHub user namespace, and `mschulkind-oss`.
+
+### `lab-journal` (keep as-is)
+
+- **Case for:** Immediately self-describing to a cold reader. It is the only finalist that covers every modality equally (3D renders, photos, A/B audio clips, Pareto benchmarks, branching iteration DAGs, and research notes) without over-indexing on photography. Zero rename churn for existing consumer submodules and documentation.
+- **Case against:** Reads more like a category label than a brand name next to `flapboard`, `swarf`, and `waxon`. At 11 characters with a hyphen, it is longer to type and less distinctive in search results.
+
+### `loupebox` (top non-`lab` pick)
+
+- **Case for:** Tactile, physical 8-character compound that matches the weight and rhythm of `flapboard` and `sidescope`. It directly evokes the core interaction (opening media on a light table and inspecting details through a loupe), is easy to spell and pronounce, and avoids colliding with any suffix already used in the org.
+- **Case against:** Skews visual and photographic. Audio A/B decks and benchmark charts feel slightly secondary under the name, so a one-line subtitle has to carry multi-modal scope.
+
+### `dryrack` (strongest craft and workshop pick)
+
+- **Case for:** Shortest finalist (7 characters) and the most memorable. A darkroom drying rack sits naturally beside `swarf` and `waxon` and captures the workflow of hanging fresh experiment rounds side by side to review before keeping or discarding.
+- **Case against:** A cold reader needs the subtitle to know it is a lab notebook. Like `loupebox`, it leans visual and darkroom over audio or tabular benchmarks.
+
+### `proofscope` (broadest non-`lab` pick)
+
+- **Case for:** "Proof" genuinely spans both visual renders and audio mixes (proof prints, audio proofs, layout proofs), and "scope" signals careful inspection without requiring the word `lab`.
+- **Case against:** Longer (10 characters) and reuses the `-scope` suffix already used by `sidescope` in the same org (the same suffix-collision caveat applies to `loupeboard` vs. `flapboard` and `platekeeper` vs. `tilekeeper`, which weakens distinctiveness across the portfolio).
+
+### Verdict
+
+Keep **`lab-journal`** if multi-modal accuracy and zero migration churn matter most. Rename to **`loupebox`** (or **`dryrack`** for maximum workshop character) if you want a tighter, unmistakable brand name that avoids the generic `lab-` prefix and matches the rest of `mschulkind-oss`.
