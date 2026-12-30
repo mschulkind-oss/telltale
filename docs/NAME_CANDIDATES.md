@@ -62,7 +62,33 @@ Solid alternatives — either slightly longer, or completely free on PyPI/npm/`m
 | `platebook` | 9 | ✓ | ✓ | ✗ | ✓ | Tactile book of plates; only the GitHub user handle is taken. |
 | `runfolio` | 8 | ✓ | ✓ | ✗ | ✓ | Crisp name for experiment runs; only the GitHub user handle is taken. |
 
+## Portfolio-theme round (no "lab")
+
+Echoes the tactile, workshop/printshop naming style across public `mschulkind-oss` repositories (`flapboard`, `vantage`, `swarf`, `sidescope`, `tilekeeper`, `waxon`, `goldfish`, `polyclav`, `tillr`, `mavor`, `tokenbadger`). All entries below omit `lab` and were probed live on 2026-12-30.
+
+| Name | Len | PyPI | npm | GitHub user | `mschulkind-oss` repo | Why this fits |
+| :--- | ---: | :---: | :---: | :---: | :---: | :--- |
+| `dryrack` | 7 | ✓ | ✓ | ✓ | ✓ | Darkroom drying rack for hanging fresh prints and renders. |
+| `tackwall` | 8 | ✓ | ✓ | ✓ | ✓ | Studio pin-up wall for comparing visual rounds side by side. |
+| `cliprail` | 8 | ✓ | ✓ | ✓ | ✓ | Hanging rail where prints, proofs, and clips sit in sequence. |
+| `loupebox` | 8 | ✓ | ✓ | ✓ | ✓ | Lightbox plus magnifier in one crisp, tactile word. |
+| `clipwall` | 8 | ✓ | ✓ | ✓ | ✓ | Pairs audio/video clips with a pin-up visual wall. |
+| `proofrack` | 9 | ✓ | ✓ | ✓ | ✓ | Printshop rack holding proof sheets ready for review. |
+| `printrack` | 9 | ✓ | ✓ | ✓ | ✓ | Concrete workshop noun for inspecting rendered prints. |
+| `pressbook` | 9 | ✓ | ✓ | ✓ | ✓ | Editorial book of press proofs and experiment notes. |
+| `loupewell` | 9 | ✓ | ✓ | ✓ | ✓ | Echoes optical inspection with a calm, crisp suffix. |
+| `slidewell` | 9 | ✓ | ✓ | ✓ | ✓ | A tray of slides/frames waiting for zoomed inspection. |
+| `platescope` | 10 | ✓ | ✓ | ✓ | ✓ | Pairs render plates with the `*-scope` viewer cadence. |
+| `proofscope` | 10 | ✓ | ✓ | ✓ | ✓ | Inspection viewer for visual and audio proofs. |
+| `loupeboard` | 10 | ✓ | ✓ | ✓ | ✓ | Echoes `*-board` while signaling magnified visual review. |
+| `swatchwall` | 10 | ✓ | ✓ | ✓ | ✓ | Wall of color, material, lighting, and tone swatches. |
+| `galleybook` | 10 | ✓ | ✓ | ✓ | ✓ | Printshop galley proofs collected into a browsable book. |
+| `studybench` | 10 | ✓ | ✓ | ✓ | ✓ | Workbench for side-by-side studies and iterations. |
+| `platekeeper` | 11 | ✓ | ✓ | ✓ | ✓ | Echoes `*-keeper` for keeping plates, versions, and manifests. |
+| `galleywall` | 10 | ✓ | ✓ | ✓ | ✓ | Editorial proof wall for reviewing iterative layouts. |
+
 ## Final recommendation
 
-- **Top pick:** `labplate` — 8 letters, pronounceable, completely clear across PyPI, npm, GitHub user, and `mschulkind-oss`, and captures both the lab notebook and visual plate-review sides of the project.
-- **Runner-up:** `labtray` — 7 letters, clear everywhere, with a strong darkroom/contact-sheet review image (or keep `lab-journal` if zero rename churn across existing consumer submodules matters most).
+- **Keep `lab-journal`** if you want the clearest, most self-describing name with zero rename churn across existing consumer submodules (available across all four channels).
+- **Best non-`lab` portfolio fit:** `loupebox` (8 chars — available everywhere, evokes the lightbox + loupe directly) or `platescope` (10 chars — available everywhere, echoes `sidescope` and names visual plate inspection).
+- **Runners-up:** `dryrack` (7 chars, darkroom charm, available everywhere) and `proofscope` (10 chars, covers both audio and visual proofs).
