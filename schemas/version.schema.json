@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mschulkind.github.io/lab-journal/schemas/version.schema.json",
   "title": "lab-journal.version/v1",
-  "description": "Flat-file versioned release or snapshot record shared across hardware releases (ironworks) and commit/wave snapshots (blender).",
+  "description": "Flat-file versioned release or snapshot record shared across hardware/CAD releases and commit/wave snapshots.",
   "type": "object",
   "required": ["schema", "id", "status", "created_at"],
   "properties": {

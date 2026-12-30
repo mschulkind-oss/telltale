@@ -1,7 +1,7 @@
 {
   "name": "lab-journal",
   "version": "0.1.0",
-  "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "Shared Astro Studio Light shell, per-item experiment manifest tools, and domain plugin primitives for experiment report journals.",
   "exports": {

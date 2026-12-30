@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/mschulkind/lab-journal/schemas/experiment.schema.json",
+  "$id": "https://github.com/mschulkind-oss/lab-journal/schemas/experiment.schema.json",
   "title": "Lab Journal Per-Item Experiment Manifest",
   "description": "Per-item JSON manifest stored under docs/experiments/<slug>.json so parallel agent lanes never collide on a shared registry file. Mirrors tools/experiment_manifest.py.",
   "type": "object",
@@ -102,7 +102,7 @@
     },
     "source_repo": {
       "type": ["string", "null"],
-      "description": "Optional origin repository slug for cross-repo hubs such as seatbench."
+      "description": "Optional origin repository slug for multi-repo experiment hubs."
     },
     "seat": {
       "type": ["string", "null"],

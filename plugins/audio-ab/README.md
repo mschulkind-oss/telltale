@@ -1,6 +1,6 @@
 # `audio-ab` plugin
 
-Shared-timeline A/B audio comparison player and listening-queue ergonomics contributed by `potato-music-lab`.
+Shared-timeline A/B audio comparison player and listening-queue ergonomics for audio and DSP labs.
 
 ## Files
 

@@ -1,5 +1,5 @@
 /**
- * Lightweight client-side route performance observer for `mschulkind/lab-journal`.
+ * Lightweight client-side route performance observer for `lab-journal`.
  *
  * Collects Navigation Timing (TTFB, DOM interactive/loaded, load complete),
  * paint/LCP, long tasks, CLS, and the top-5 slowest resources.

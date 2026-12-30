@@ -1,5 +1,5 @@
 /**
- * Shared server-side route performance logging middleware for `mschulkind/lab-journal` portals.
+ * Shared server-side route performance logging middleware for `lab-journal` portals.
  *
  * Wraps every HTTP route (HTML pages, `/api/*`, `/api/thumb`, `/renders/*`, `/assets/*`):
  * - Measures wall time (`process.hrtime.bigint()`) and process CPU delta (`process.cpuUsage()`).

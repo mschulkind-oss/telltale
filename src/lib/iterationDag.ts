@@ -2,7 +2,7 @@
  * Pure DAG layout, diff, and HTML rendering helpers for `lab-journal.iteration/v1`.
  *
  * Works identically inside Astro components (`IterationDagExplorer.astro`) and
- * plain Node/ESM portals (e.g. `potato-music-lab`'s dev-only `/experiments/`).
+ * isomorphic TypeScript helpers for experiment lineage views.
  */
 
 export const ITERATION_SCHEMA = 'lab-journal.iteration/v1' as const;

@@ -27,11 +27,11 @@ class ExperimentManifestTests(unittest.TestCase):
                 "summary": "Evaluated 4 seats across 12 prompts.",
                 "commits": ["abc1234"],
                 "reports": [{"label": "Report", "path": "demo.html"}],
-                "source_repo": "seatbench",
+                "source_repo": "bench-hub",
                 "seat": "gemini-carbon-high",
                 "disposition": "good",
                 "tags": ["pareto", "latency"],
-                "provenance": {"tool": "tillr-trace", "version": 1},
+                "provenance": {"tool": "trace-tool", "version": 1},
             }
             errs = em.validate_manifest_dict(
                 data,
@@ -84,7 +84,7 @@ class ExperimentManifestTests(unittest.TestCase):
                 "--summary",
                 "Compared two drum bus masters.",
                 "--source-repo",
-                "potato-music-lab",
+                "audio-lab",
                 "--disposition",
                 "active",
                 "--tag",
@@ -96,7 +96,7 @@ class ExperimentManifestTests(unittest.TestCase):
             out_file = exp_dir / "ab-mix-check.json"
             self.assertTrue(out_file.is_file())
             parsed = json.loads(out_file.read_text(encoding="utf-8"))
-            self.assertEqual(parsed["source_repo"], "potato-music-lab")
+            self.assertEqual(parsed["source_repo"], "audio-lab")
             self.assertEqual(parsed["disposition"], "active")
 
             rc_val = em.main([

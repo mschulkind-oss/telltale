@@ -1,6 +1,6 @@
 /**
  * Node-only thumbnail generation, HTTP ETag/304 caching, and Vite/Astro middleware
- * shared across all `mschulkind/lab-journal` portals.
+ * shared across all `lab-journal` portals.
  *
  * Uses in-process `sharp` (with pnpm virtual-store discovery) so thumbnails work
  * identically on host and inside containers with zero Python venv assumptions.

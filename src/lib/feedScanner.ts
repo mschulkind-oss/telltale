@@ -2,8 +2,8 @@
  * Node.js filesystem scanner for live image feeds.
  *
  * Project-agnostic: accepts any `mediaRoot`, `urlPrefix`, stream classifier,
- * and optional report resolver so consumer portals (`blender`, `seatbench`,
- * `potato-music-lab`, etc.) can back `/feed` and `/api/feed` without coupling
+ * and optional report resolver so consumer portals (3D, audio, game, or
+ * benchmark labs) can back `/feed` and `/api/feed` without coupling
  * to a specific repository layout.
  */
 

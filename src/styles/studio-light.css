@@ -1,11 +1,11 @@
 /* lab-journal — Single-Theme Per-Workspace Studio Light Design System
  * Pure CSS custom properties (zero JS styling runtime).
  * Set `data-studio-theme="<preset>"` on `<html>` (no runtime switcher chrome):
- *   - warm-paper      (default / blender):         #FAF9F5 ivory, #D97757 terracotta
- *   - studio-mist     (potato-music-lab):          #F3F7F7 mist, #0F766E deep teal + #B45309 brass VU
- *   - moss-parchment  (gamedev / Shoebox):         #F4F5EE moss parchment, #2E6B46 forest + #B5842A ochre
- *   - stone-linen     (tillr-charters):            #F6F4F7 stone linen, #7E2E53 plum
- *   - cool-slate      (seatbench starting lane):   #F4F6F9 cool slate, #1D4ED8 cobalt
+ *   - warm-paper      (default / 3D & rendering studios):   #FAF9F5 ivory, #D97757 terracotta
+ *   - studio-mist     (audio & DSP labs):                   #F3F7F7 mist, #0F766E deep teal + #B45309 brass VU
+ *   - moss-parchment  (game & environment studios):         #F4F5EE moss parchment, #2E6B46 forest + #B5842A ochre
+ *   - stone-linen     (editorial & research workflows):     #F6F4F7 stone linen, #7E2E53 plum
+ *   - cool-slate      (benchmark & metrics portals):        #F4F6F9 cool slate, #1D4ED8 cobalt
  *
  * Design rules: zero hover zoom/fade on media cards, zero horizontal scroll strips for galleries.
  */
@@ -123,7 +123,7 @@
 }
 
 :root[data-studio-theme='studio-mist'] {
-  /* potato-music-lab — cool acoustic-studio mist + deep teal & brass VU */
+  /* audio & DSP labs — cool acoustic-studio mist + deep teal & brass VU */
   --bg-canvas: #f3f7f7;
   --bg-surface: #ffffff;
   --bg-elevated: #e8f0f0;
@@ -151,7 +151,7 @@
 }
 
 :root[data-studio-theme='moss-parchment'] {
-  /* gamedev (Shoebox) — soft moss parchment + forest green & ochre */
+  /* game & environment studios — soft moss parchment + forest green & ochre */
   --bg-canvas: #f4f5ee;
   --bg-surface: #ffffff;
   --bg-elevated: #eaede2;
@@ -179,7 +179,7 @@
 }
 
 :root[data-studio-theme='stone-linen'] {
-  /* tillr-charters — neutral stone linen + plum/burgundy */
+  /* editorial & research workflows — neutral stone linen + plum/burgundy */
   --bg-canvas: #f6f4f7;
   --bg-surface: #ffffff;
   --bg-elevated: #ece8ee;
@@ -206,7 +206,7 @@
 }
 
 :root[data-studio-theme='cool-slate'] {
-  /* seatbench starting lane — crisp cool slate + cobalt */
+  /* benchmark & metrics portals — crisp cool slate + cobalt */
   --bg-canvas: #f4f6f9;
   --bg-surface: #ffffff;
   --bg-elevated: #e9edf3;

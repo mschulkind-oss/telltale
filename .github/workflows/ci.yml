@@ -4,12 +4,24 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit SHA to verify for a release"
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.sha && format('CI-release-{0}', inputs.sha) || format('CI-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -21,7 +33,9 @@ jobs:
           shopt -s nullglob globstar
           files=(src/lib/*.test.ts plugins/**/*.test.ts)
           node --test "${files[@]}"
-      - name: Run manifest validator tests
+      - name: Run manifest and store validator tests
         run: python3 -m unittest discover -s tools -p 'test_*.py' -v
       - name: Validate JSON schema syntax
-        run: python3 -c "import json; json.load(open('schemas/experiment.schema.json', encoding='utf-8'))"
+        run: python3 -c "import glob, json; [json.load(open(p, encoding='utf-8')) for p in sorted(glob.glob('schemas/*.json'))]; print('schemas OK')"
+      - name: Run changelog extractor tests
+        run: bash scripts/test-changelog-section.sh

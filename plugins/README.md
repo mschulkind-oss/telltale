@@ -13,4 +13,4 @@ Every plugin folder under `plugins/<name>/` should:
 
 ## Reference plugins
 
-- `plugins/observable-plot/` — Quality vs. PPI Cost / Latency Pareto scatter chart + session-trace summary example (maintained by `seatbench`).
+- `plugins/observable-plot/` — Quality vs. Cost / Latency Pareto scatter chart + session-trace summary example for benchmark portals.

@@ -1,6 +1,6 @@
 /**
  * Shared route performance budget definitions, runner, evaluator, and formatter
- * for `mschulkind/lab-journal` portals.
+ * for `lab-journal` portals.
  *
  * Uses server-measured CPU milliseconds (from `/api/perf` / `Server-Timing`) as
  * the primary enforcement signal so loaded machines do not cause flaky failures,

@@ -1,0 +1,2 @@
+[install]
+nix = ["just", "nodejs_24", "python3"]
